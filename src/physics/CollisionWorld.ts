@@ -318,6 +318,51 @@ export class CollisionWorld {
       normal = bodyRes.normal;
     }
 
+    // Keep cloth/tassels/Santa cap strictly outside protruding eyes and pink clay nose
+    tmpA.set(wx, wy, wz).applyMatrix4(invRigMatrix);
+    let lx = tmpA.x;
+    let ly = tmpA.y;
+    let lz = tmpA.z;
+    let faceHit = false;
+    for (const side of [-1, 1]) {
+      const ex = MOSSY_METRICS.EYE_X * side;
+      const ey = MOSSY_METRICS.EYE_Y;
+      const ez = MOSSY_METRICS.EYE_Z;
+      const dx = lx - ex;
+      const dy = ly - ey;
+      const dz = lz - ez;
+      const d = Math.hypot(dx, dy, dz);
+      const minD = MOSSY_METRICS.EYE_RADIUS + margin * 0.55;
+      if (d < minD && d > 1e-5) {
+        lx = ex + (dx / d) * minD;
+        ly = ey + (dy / d) * minD;
+        lz = ez + (dz / d) * minD;
+        faceHit = true;
+        penetration = Math.max(penetration, minD - d);
+        normal = { x: dx / d, y: dy / d, z: dz / d };
+      }
+    }
+    const ndx = lx;
+    const ndy = ly - MOSSY_METRICS.NOSE_Y;
+    const ndz = lz - 0.90;
+    const nd = Math.hypot(ndx, ndy, ndz);
+    const nMin = 0.145 + margin * 0.5;
+    if (nd < nMin && nd > 1e-5) {
+      lx = (ndx / nd) * nMin;
+      ly = MOSSY_METRICS.NOSE_Y + (ndy / nd) * nMin;
+      lz = 0.90 + (ndz / nd) * nMin;
+      faceHit = true;
+      penetration = Math.max(penetration, nMin - nd);
+      normal = { x: ndx / nd, y: ndy / nd, z: ndz / nd };
+    }
+    if (faceHit) {
+      collided = true;
+      tmpA.set(lx, ly, lz).applyMatrix4(rigMatrix);
+      wx = tmpA.x;
+      wy = tmpA.y;
+      wz = tmpA.z;
+    }
+
     for (const cap of this.armCapsules) {
       const res = this.resolveCapsule({ x: wx, y: wy, z: wz }, cap, margin * 0.65);
       if (res.collided) {

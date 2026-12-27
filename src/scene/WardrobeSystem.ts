@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { OutfitId, Vec3Like } from '../core/types';
-import { ClothPatch } from '../physics/ClothSim';
+import { ClothPatch, resolveCrossClothCollisions } from '../physics/ClothSim';
 import { SantaCapCloth } from '../physics/SantaCapCloth';
 import type { CollisionWorld } from '../physics/CollisionWorld';
 import { MOSSY_METRICS } from '../physics/CollisionWorld';
@@ -99,7 +99,7 @@ export class WardrobeSystem {
       side: THREE.DoubleSide,
     });
 
-    // Live XPBD simulated scarf tails draping cleanly outside front-right belly fur
+    // Live XPBD simulated scarf tails draping cleanly outside front-right belly fur (layered clearances!)
     const tailA = new ClothPatch({
       name: 'ScarfTail_A',
       cols: 4,
@@ -110,6 +110,8 @@ export class WardrobeSystem {
       stretchCompliance: 0.0004,
       bendCompliance: 0.030,
       thickness: 0.095,
+      bodyClearance: 0.195,
+      solverIterations: 3,
       localOrigin: new THREE.Vector3(0.46, -0.60, 1.08),
       localRight: new THREE.Vector3(0.86, 0, -0.5),
       localDown: new THREE.Vector3(0.08, -1, 0.14),
@@ -124,6 +126,8 @@ export class WardrobeSystem {
       stretchCompliance: 0.0004,
       bendCompliance: 0.032,
       thickness: 0.09,
+      bodyClearance: 0.165,
+      solverIterations: 3,
       localOrigin: new THREE.Vector3(0.30, -0.60, 1.15),
       localRight: new THREE.Vector3(0.95, 0, -0.3),
       localDown: new THREE.Vector3(-0.08, -1, 0.16),
@@ -459,6 +463,10 @@ export class WardrobeSystem {
         damping: 0.035,
         enabled: options.enabled,
       });
+    }
+    if (options.enabled) {
+      // Inter-garment cloth-vs-cloth separation with immediate body/eye/floor re-projection
+      resolveCrossClothCollisions(this.clothPatches, 0.055, collision, rigWorldMatrix, invRigMatrix);
     }
     this.santaCap.step(dt, rigWorldMatrix, invRigMatrix, collision, options);
   }

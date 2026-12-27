@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { CollisionWorld, MOSSY_METRICS } from '../src/physics/CollisionWorld';
 import { SoftBodySim } from '../src/physics/SoftBody';
 import { JumpPhysics } from '../src/physics/JumpPhysics';
-import { ClothPatch } from '../src/physics/ClothSim';
+import { ClothPatch, resolveCrossClothCollisions } from '../src/physics/ClothSim';
 import { SantaCapCloth } from '../src/physics/SantaCapCloth';
 import { solveTwoBoneIK } from '../src/physics/TwoBoneIK';
 import { ToyPhysics } from '../src/physics/ToyPhysics';
@@ -218,17 +218,107 @@ describe('ClothPatch XPBD', () => {
     expect(cap.pomMesh.position.y).toBeCloseTo(tipY, 4);
     expect(cap.pomMesh.position.z).toBeCloseTo(tipZ, 4);
 
-    // Every free cloth vertex respects head/body collision proxy
+    // Every free cloth vertex respects head/body collision proxy, cuff ceiling, diameter volume & LRA tether
     for (let i = cap.segs; i < cap.count; i++) {
-      const col = cw.resolveTorsoLocal(
-        { x: cap.pos[i * 3]!, y: cap.pos[i * 3 + 1]!, z: cap.pos[i * 3 + 2]! },
-        0.04,
-      );
+      const lx = cap.pos[i * 3]!;
+      const ly = cap.pos[i * 3 + 1]!;
+      const lz = cap.pos[i * 3 + 2]!;
+      const col = cw.resolveTorsoLocal({ x: lx, y: ly, z: lz }, 0.04);
       expect(col.collided).toBe(false);
+      if (i < cap.segs * 3) {
+        expect(ly).toBeGreaterThanOrEqual(0.829);
+      }
+    }
+    for (const dp of cap.diameterPairs) {
+      const dist = Math.hypot(
+        cap.pos[dp.b * 3]! - cap.pos[dp.a * 3]!,
+        cap.pos[dp.b * 3 + 1]! - cap.pos[dp.a * 3 + 1]!,
+        cap.pos[dp.b * 3 + 2]! - cap.pos[dp.a * 3 + 2]!,
+      );
+      expect(dist).toBeGreaterThanOrEqual(dp.minLen - 0.015);
+    }
+    for (const te of cap.tethers) {
+      const d = Math.hypot(
+        cap.pos[te.index * 3]! - cap.pos[te.pinIdx * 3]!,
+        cap.pos[te.index * 3 + 1]! - cap.pos[te.pinIdx * 3 + 1]!,
+        cap.pos[te.index * 3 + 2]! - cap.pos[te.pinIdx * 3 + 2]!,
+      );
+      expect(d).toBeLessThanOrEqual(te.maxLen + 0.02);
     }
 
     cap.dispose();
     dummyTex.dispose();
+  });
+
+  it('keeps layered scarf patches separated via resolveCrossClothCollisions without pushing into body', () => {
+    const cw = new CollisionWorld();
+    const mat = new THREE.MeshBasicMaterial();
+    const tailA = new ClothPatch({
+      name: 'tailA',
+      cols: 3,
+      rows: 5,
+      width: 0.24,
+      height: 0.56,
+      material: mat,
+      thickness: 0.09,
+      bodyClearance: 0.16,
+      localOrigin: new THREE.Vector3(0.30, -0.58, 1.12),
+    });
+    const tailB = new ClothPatch({
+      name: 'tailB',
+      cols: 3,
+      rows: 5,
+      width: 0.24,
+      height: 0.56,
+      material: mat,
+      thickness: 0.09,
+      bodyClearance: 0.14,
+      localOrigin: new THREE.Vector3(0.32, -0.58, 1.13), // intentionally overlapping!
+    });
+
+    const rig = new THREE.Matrix4();
+    const inv = new THREE.Matrix4();
+    let totalHits = 0;
+    for (let i = 0; i < 40; i++) {
+      tailA.step(1 / 60, rig, inv, cw, { substeps: 4, gravity: 9.8, wind: { x: 0.2, y: 0, z: -1.4 }, time: i / 60, damping: 0.035, enabled: true });
+      tailB.step(1 / 60, rig, inv, cw, { substeps: 4, gravity: 9.8, wind: { x: -0.2, y: 0, z: -1.4 }, time: i / 60, damping: 0.035, enabled: true });
+      totalHits += resolveCrossClothCollisions([tailA, tailB], 0.055, cw, rig, inv);
+    }
+
+    expect(totalHits).toBeGreaterThan(0);
+    for (const p of [tailA, tailB]) {
+      for (const te of p.tethers) {
+        const d = Math.hypot(
+          p.pos[te.index * 3]! - p.pos[te.pinIdx * 3]!,
+          p.pos[te.index * 3 + 1]! - p.pos[te.pinIdx * 3 + 1]!,
+          p.pos[te.index * 3 + 2]! - p.pos[te.pinIdx * 3 + 2]!,
+        );
+        expect(d).toBeLessThanOrEqual(te.maxLen + 0.08);
+      }
+      for (let i = 3; i < p.count; i++) {
+        const col = cw.resolveTorsoLocal({ x: p.pos[i * 3]!, y: p.pos[i * 3 + 1]!, z: p.pos[i * 3 + 2]! }, 0.08);
+        expect(col.collided).toBe(false);
+      }
+    }
+
+    // Confirm protruding eye sphere collision blocks cloth entering eyes
+    const eyeHit = cw.resolveWorldParticle(
+      { x: MOSSY_METRICS.EYE_X, y: MOSSY_METRICS.EYE_Y, z: MOSSY_METRICS.EYE_Z + 0.1 },
+      inv,
+      rig,
+      0.08,
+    );
+    expect(eyeHit.collided).toBe(true);
+    const dEye = Math.hypot(
+      eyeHit.position.x - MOSSY_METRICS.EYE_X,
+      eyeHit.position.y - MOSSY_METRICS.EYE_Y,
+      eyeHit.position.z - MOSSY_METRICS.EYE_Z,
+    );
+    expect(dEye).toBeGreaterThanOrEqual(MOSSY_METRICS.EYE_RADIUS + 0.04);
+
+    tailA.dispose();
+    tailB.dispose();
+    mat.dispose();
   });
 });
 

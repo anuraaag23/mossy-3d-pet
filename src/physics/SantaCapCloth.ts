@@ -15,12 +15,25 @@ interface CapPin {
   localOffset: THREE.Vector3;
 }
 
+interface CapTether {
+  index: number;
+  pinIdx: number;
+  maxLen: number;
+}
+
+interface DiameterPair {
+  a: number;
+  b: number;
+  minLen: number;
+}
+
 /**
- * Full-volume 3D velvet Santa cap driven by real Extended Position-Based Dynamics (XPBD).
+ * Full-volume 3D velvet Santa cap driven by NvCloth-architecture XPBD:
  * - Ring 0 is pinned cleanly inside the plush woolly white faux-fur cuff on Mossy's crown.
- * - Rings 1..9 + weighted apex tip form a plump closed cloth cone with hoop, stretch,
- *   shear, diameter-inflation, and graded bending constraints so the velvet tail drapes,
- *   lags behind jumps/backflips/spins, catches wind, and collides against head/body/floor.
+ * - Multi-iteration Gauss-Seidel hoop, axial, shear, diameter-inflation, and bending constraints
+ *   plus LRA tethers, ring-to-ring self-collision, cuff inversion guard, and minimum-diameter
+ *   volume preservation prevent the velvet cone from collapsing into itself, the eyebrows,
+ *   the body, eyes, nose, or floor even during rapid flips, drags, and heavy gusts.
  * - The fluffy white pom-pom tracks the live simulated cloth apex every frame.
  */
 export class SantaCapCloth {
@@ -34,6 +47,10 @@ export class SantaCapCloth {
   public readonly restLocal: THREE.Vector3[] = [];
   public readonly constraints: CapConstraint[] = [];
   public readonly pins: CapPin[] = [];
+  public readonly tethers: CapTether[] = [];
+  public readonly diameterPairs: DiameterPair[] = [];
+  public readonly solverIterations = 3;
+  private readonly cuffBaseY = 0.80;
 
   public readonly clothMesh: THREE.Mesh;
   public readonly pomMesh: THREE.Mesh;
@@ -158,7 +175,13 @@ export class SantaCapCloth {
         if (r > 0) addConstraint(idx, nextS, 0.00022);
         // Opposite-side diameter strut prevents flat paper collapse during flips/spins/gusts
         if (r > 0 && s < halfSeg && r < this.rings - 1) {
-          addConstraint(idx, r * this.segs + s + halfSeg, 0.0014);
+          const opp = r * this.segs + s + halfSeg;
+          addConstraint(idx, opp, 0.0014);
+          this.diameterPairs.push({
+            a: idx,
+            b: opp,
+            minLen: this.restLocal[idx]!.distanceTo(this.restLocal[opp]!) * 0.68,
+          });
         }
         // Axial stretch + diagonal shear
         if (r + 1 < this.rings) {
@@ -178,6 +201,24 @@ export class SantaCapCloth {
           addConstraint(idx, this.tipIndex, bendComp * 1.15);
         }
       }
+    }
+
+    // NvCloth Long-Range Attachment (LRA) tethers clamping every particle to its nearest Ring-0 rim anchor.
+    // Slightly widen Ring 1..2 tether slack around the cuff-to-crown seam so head clearance never fights the tether.
+    for (let i = this.segs; i < this.count; i++) {
+      const p = this.restLocal[i]!;
+      const rIdx = i === this.tipIndex ? this.rings : Math.floor(i / this.segs);
+      let bestPin = this.pins[0]!;
+      let bestDist = Infinity;
+      for (const pin of this.pins) {
+        const d = p.distanceTo(pin.localOffset);
+        if (d < bestDist) {
+          bestDist = d;
+          bestPin = pin;
+        }
+      }
+      const seamSlack = rIdx <= 2 ? 0.032 : 0.01;
+      this.tethers.push({ index: i, pinIdx: bestPin.index, maxLen: bestDist * 1.05 + seamSlack });
     }
 
     const indices: number[] = [];
@@ -391,49 +432,145 @@ export class SantaCapCloth {
         this.pos[i3 + 2] = pz + vz + fz * h2;
       }
 
-      // 3. Reset & solve XPBD distance constraints (hoop + axial + shear + inflation + bend)
+      // 3. Multi-iteration Gauss-Seidel XPBD distance solve (hoop + axial + shear + inflation + bend)
       for (let c = 0; c < this.constraints.length; c++) {
         this.constraints[c]!.lambda = 0;
       }
-      for (let c = 0; c < this.constraints.length; c++) {
-        const con = this.constraints[c]!;
-        const wi = this.invMass[con.i]!;
-        const wj = this.invMass[con.j]!;
-        const wSum = wi + wj;
-        if (wSum === 0) continue;
+      for (let iter = 0; iter < this.solverIterations; iter++) {
+        for (let c = 0; c < this.constraints.length; c++) {
+          const con = this.constraints[c]!;
+          const wi = this.invMass[con.i]!;
+          const wj = this.invMass[con.j]!;
+          const wSum = wi + wj;
+          if (wSum === 0) continue;
 
-        const i3 = con.i * 3;
-        const j3 = con.j * 3;
-        const dx = this.pos[j3]! - this.pos[i3]!;
-        const dy = this.pos[j3 + 1]! - this.pos[i3 + 1]!;
-        const dz = this.pos[j3 + 2]! - this.pos[i3 + 2]!;
-        const dist = Math.hypot(dx, dy, dz);
-        if (dist < 1e-6) continue;
+          const i3 = con.i * 3;
+          const j3 = con.j * 3;
+          const dx = this.pos[j3]! - this.pos[i3]!;
+          const dy = this.pos[j3 + 1]! - this.pos[i3 + 1]!;
+          const dz = this.pos[j3 + 2]! - this.pos[i3 + 2]!;
+          const dist = Math.hypot(dx, dy, dz);
+          if (dist < 1e-6) continue;
 
-        const C = dist - con.restLen;
-        const alpha = con.compliance / h2;
-        const dLambda = (-C - alpha * con.lambda) / (wSum + alpha);
-        con.lambda += dLambda;
-        const nx = dx / dist;
-        const ny = dy / dist;
-        const nz = dz / dist;
+          const C = dist - con.restLen;
+          const alpha = con.compliance / h2;
+          const dLambda = (-C - alpha * con.lambda) / (wSum + alpha);
+          con.lambda += dLambda;
+          const nx = dx / dist;
+          const ny = dy / dist;
+          const nz = dz / dist;
 
-        if (wi > 0) {
-          this.pos[i3] = this.pos[i3]! - nx * wi * dLambda;
-          this.pos[i3 + 1] = this.pos[i3 + 1]! - ny * wi * dLambda;
-          this.pos[i3 + 2] = this.pos[i3 + 2]! - nz * wi * dLambda;
-        }
-        if (wj > 0) {
-          this.pos[j3] = this.pos[j3]! + nx * wj * dLambda;
-          this.pos[j3 + 1] = this.pos[j3 + 1]! + ny * wj * dLambda;
-          this.pos[j3 + 2] = this.pos[j3 + 2]! + nz * wj * dLambda;
+          if (wi > 0) {
+            this.pos[i3] = this.pos[i3]! - nx * wi * dLambda;
+            this.pos[i3 + 1] = this.pos[i3 + 1]! - ny * wi * dLambda;
+            this.pos[i3 + 2] = this.pos[i3 + 2]! - nz * wi * dLambda;
+          }
+          if (wj > 0) {
+            this.pos[j3] = this.pos[j3]! + nx * wj * dLambda;
+            this.pos[j3 + 1] = this.pos[j3 + 1]! + ny * wj * dLambda;
+            this.pos[j3 + 2] = this.pos[j3 + 2]! + nz * wj * dLambda;
+          }
         }
       }
 
-      // 4. Body, limb & floor collision (keeps drooping velvet & pom-pom cleanly outside head/face/arms!)
+      // 3b. Hard volume-preservation minimum diameter guard (prevents cone from flattening/inverting!)
+      for (let dIdx = 0; dIdx < this.diameterPairs.length; dIdx++) {
+        const dp = this.diameterPairs[dIdx]!;
+        const a3 = dp.a * 3;
+        const b3 = dp.b * 3;
+        const dx = this.pos[b3]! - this.pos[a3]!;
+        const dy = this.pos[b3 + 1]! - this.pos[a3 + 1]!;
+        const dz = this.pos[b3 + 2]! - this.pos[a3 + 2]!;
+        const dist = Math.hypot(dx, dy, dz);
+        if (dist < dp.minLen && dist > 1e-5) {
+          const push = (dp.minLen - dist) * 0.5 / dist;
+          this.pos[a3] = this.pos[a3]! - dx * push;
+          this.pos[a3 + 1] = this.pos[a3 + 1]! - dy * push;
+          this.pos[a3 + 2] = this.pos[a3 + 2]! - dz * push;
+          this.pos[b3] = this.pos[b3]! + dx * push;
+          this.pos[b3 + 1] = this.pos[b3 + 1]! + dy * push;
+          this.pos[b3 + 2] = this.pos[b3 + 2]! + dz * push;
+        }
+      }
+
+      // 3c. NvCloth LRA tether clamp (zero runaway stretch during high-G flips/drags!)
+      for (let t = 0; t < this.tethers.length; t++) {
+        const te = this.tethers[t]!;
+        const i3 = te.index * 3;
+        const p3 = te.pinIdx * 3;
+        const dx = this.pos[i3]! - this.pos[p3]!;
+        const dy = this.pos[i3 + 1]! - this.pos[p3 + 1]!;
+        const dz = this.pos[i3 + 2]! - this.pos[p3 + 2]!;
+        const d = Math.hypot(dx, dy, dz);
+        if (d > te.maxLen && d > 1e-6) {
+          const s = te.maxLen / d;
+          this.pos[i3] = this.pos[p3]! + dx * s;
+          this.pos[i3 + 1] = this.pos[p3 + 1]! + dy * s;
+          this.pos[i3 + 2] = this.pos[p3 + 2]! + dz * s;
+        }
+      }
+
+      // 3d. Self-collision between non-adjacent velvet rings (tail never folds through crown dome!)
+      const selfMin = 0.085;
+      const selfMin2 = selfMin * selfMin;
+      for (let rA = 1; rA < this.rings; rA++) {
+        for (let rB = rA + 2; rB <= this.rings; rB++) {
+          const isTip = rB === this.rings;
+          const bLimit = isTip ? 1 : this.segs;
+          for (let sA = 0; sA < this.segs; sA += 2) {
+            const i = rA * this.segs + sA;
+            const i3 = i * 3;
+            const wi = this.invMass[i]!;
+            for (let sB = 0; sB < bLimit; sB += 2) {
+              const j = isTip ? this.tipIndex : rB * this.segs + sB;
+              const j3 = j * 3;
+              const dx = this.pos[j3]! - this.pos[i3]!;
+              const dy = this.pos[j3 + 1]! - this.pos[i3 + 1]!;
+              const dz = this.pos[j3 + 2]! - this.pos[i3 + 2]!;
+              const d2 = dx * dx + dy * dy + dz * dz;
+              if (d2 < selfMin2 && d2 > 1e-10) {
+                const d = Math.sqrt(d2);
+                const wj = this.invMass[j]!;
+                const wSum = wi + wj;
+                const push = ((selfMin - d) / d) * 0.45;
+                this.pos[i3] = this.pos[i3]! - dx * push * (wi / wSum);
+                this.pos[i3 + 1] = this.pos[i3 + 1]! - dy * push * (wi / wSum);
+                this.pos[i3 + 2] = this.pos[i3 + 2]! - dz * push * (wi / wSum);
+                this.pos[j3] = this.pos[j3]! + dx * push * (wj / wSum);
+                this.pos[j3 + 1] = this.pos[j3 + 1]! + dy * push * (wj / wSum);
+                this.pos[j3 + 2] = this.pos[j3 + 2]! + dz * push * (wj / wSum);
+              }
+            }
+          }
+        }
+      }
+
+      // 4. Cuff rim exclusion (Rings 1..2 never collapse down through white cuff onto eyebrows!)
+      //    + Body, eye, nose, limb & floor collision
+      //    Note: Ring 1 is seated snugly inside the cuff wrapping the crown silhouette, so fade
+      //    head collision margin smoothly from Ring 1 → Ring 3 to prevent rim-vs-crown popping!
       for (let i = this.segs; i < this.count; i++) {
         const i3 = i * 3;
-        const pad = i === this.tipIndex ? 0.175 : this.thickness + 0.055;
+        const rIdx = i === this.tipIndex ? this.rings : Math.floor(i / this.segs);
+        if (rIdx <= 2) {
+          this.tmpCol.set(this.pos[i3]!, this.pos[i3 + 1]!, this.pos[i3 + 2]!).applyMatrix4(invRigMatrix);
+          const minRimY = this.cuffBaseY + (rIdx === 1 ? 0.03 : 0.06);
+          if (this.tmpCol.y < minRimY) {
+            this.tmpCol.y = minRimY;
+            this.tmpCol.applyMatrix4(rigMatrix);
+            this.pos[i3] = this.tmpCol.x;
+            this.pos[i3 + 1] = this.tmpCol.y;
+            this.pos[i3 + 2] = this.tmpCol.z;
+          }
+        }
+        const pad =
+          i === this.tipIndex
+            ? 0.195
+            : rIdx === 1
+              ? 0.042
+              : rIdx === 2
+                ? 0.072
+                : this.thickness + 0.088;
         const res = collision.resolveWorldParticle(
           { x: this.pos[i3]!, y: this.pos[i3 + 1]!, z: this.pos[i3 + 2]! },
           invRigMatrix,

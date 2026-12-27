@@ -86,6 +86,7 @@ interface PointerPress {
   fvx: number;
   fvy: number;
   rubAccum: number;
+  wasPeeking?: boolean;
 }
 
 export interface EngineCallbacks {
@@ -2051,17 +2052,11 @@ export class MossyEngine {
     };
 
     if (hit) {
-      if (this.isWidget && window.parent !== window && this.roamPeek !== 'none') {
-        this.roamPeek = 'none';
-        this.fearTimer = 1.5;
-        this.sound.playSurprised();
-        this.say('Eek!!', 1.4);
-        window.parent.postMessage({ mossyEvent: 'peekTouched' }, '*');
-        return;
-      }
+      const wasPeeking = this.isWidget && window.parent !== window && this.roamPeek !== 'none';
+      press.wasPeeking = wasPeeking;
       const camDir = this.studio.camera.getWorldDirection(new THREE.Vector3());
       this.dragPlane.setFromNormalAndCoplanarPoint(camDir, hit.point);
-      this.markUserPlaying(16);
+      this.markUserPlaying(10);
     }
     this.press = press;
   };
@@ -2148,7 +2143,7 @@ export class MossyEngine {
       const localCheck = this.rig.worldToLocal(this.tmpVecA.copy(hit.point));
       const onFace = !onFur && this.isOnBareFaceOrFeature(p.zone, localCheck);
 
-      if (p.zone === 'head' || p.zone === 'stomach') {
+      if (!p.wasPeeking && (p.zone === 'head' || p.zone === 'stomach')) {
         const moveDist = Math.hypot(dx, dy);
         p.rubAccum += moveDist;
         if (moveDist > 1.5) {
@@ -2182,8 +2177,13 @@ export class MossyEngine {
 
     const totalDrag = Math.hypot(e.clientX - p.sx, e.clientY - p.sy);
     const dragHeldSec = this.simTime - p.startTime;
-    if (p.mode !== 'carry' && (totalDrag > (this.isWidget ? 14 : 18) && (totalDrag > 24 || dragHeldSec > 0.08))) {
+    const canDragFromPeek = Boolean(p.wasPeeking && totalDrag > 10);
+    const canNormalDrag = totalDrag > (this.isWidget ? 14 : 18) && (totalDrag > 24 || dragHeldSec > 0.08);
+    if (p.mode !== 'carry' && (canDragFromPeek || canNormalDrag)) {
       p.mode = 'carry';
+      if (p.wasPeeking) {
+        this.roamPeek = 'none';
+      }
       this.wake(true);
       this.startAction('idle', 0);
       this.sound.playSurprised();
@@ -2275,12 +2275,28 @@ export class MossyEngine {
     if (p.mode === 'hold' || p.mode === 'rub') {
       if (this.act !== 'sleep') {
         this.sound.playHappy();
-        this.say(p.zone === 'stomach' ? 'Hehe, nice tummy tickle!' : 'That felt wonderful!', 2.0);
+        this.say(
+          p.wasPeeking
+            ? 'Hehe, still peeking!'
+            : p.zone === 'stomach'
+              ? 'Hehe, nice tummy tickle!'
+              : 'That felt wonderful!',
+          1.8,
+        );
       }
       return;
     }
 
     if (p.mode === 'touch' && e.type === 'pointerup') {
+      // Quick tap while peeking triggers startled drop; tap-and-hold/drag stay in the user's control!
+      if (p.wasPeeking && this.isWidget && window.parent !== window) {
+        this.roamPeek = 'none';
+        this.fearTimer = 1.5;
+        this.sound.playSurprised();
+        this.say('Eek!!', 1.4);
+        window.parent.postMessage({ mossyEvent: 'peekTouched' }, '*');
+        return;
+      }
       this.handleZoneTap(p.zone, p.localHit, p.localNorm);
     }
   };
@@ -2660,7 +2676,11 @@ export class MossyEngine {
     // Jump anticipation release & ballistic stepping happen right below with pos/vel integration
 
     // Long press cuddle transition
-    if (this.press && this.press.mode === 'touch' && this.simTime - this.press.startTime > 0.45) {
+    if (
+      this.press &&
+      this.press.mode === 'touch' &&
+      this.simTime - this.press.startTime > (this.press.wasPeeking ? 0.22 : 0.45)
+    ) {
       this.press.mode = 'hold';
       this.wake(true);
       this.say('Mmm... warm cuddle.', 2.2);
