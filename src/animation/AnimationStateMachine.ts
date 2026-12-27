@@ -50,7 +50,8 @@ export interface EvalPoseContext {
   jumpProgress?: number;
   verticalVel?: number;
   peekBehind?: 'none' | 'top' | 'left' | 'right';
-  grabState?: 'none' | 'hang' | 'climb';
+  grabState?: 'none' | 'hang' | 'climb' | 'swing';
+  swingAngle?: number;
   fallMood?: 'none' | 'fall' | 'afterFall' | 'fear';
   afterFallProgress?: number;
   needs: NeedsState;
@@ -718,6 +719,29 @@ export class AnimationStateMachine {
       target.pupilScale = 1.05;
       target.mouthOpen = 0.28;
       target.mouthSmile = 0.65;
+    } else if (grab === 'swing') {
+      // Front-facing joyful pendulum swing beneath a card's bottom edge with raised arms gripping overhead!
+      const swing = ctx.swingAngle ?? Math.sin(T * 4.4) * 0.34;
+      const kick = Math.sin(T * 8.4);
+      target.crouch = 0;
+      target.leanX = -0.04;
+      target.leanZ = swing;
+      target.headTiltZ = swing * 0.45;
+      target.headNod = -0.14;
+      target.handTargetL = [-0.74, 1.38, 0.22];
+      target.handTargetR = [0.74, 1.38, 0.22];
+      target.handCurlL = 0.86;
+      target.handCurlR = 0.86;
+      target.footLiftL = Math.max(0, kick) * 0.16;
+      target.footLiftR = Math.max(0, -kick) * 0.16;
+      target.browLift = 0.26;
+      target.browAngle = 0.04;
+      target.pupilScale = 1.12;
+      target.lidUpper = -0.04;
+      target.lidLower = 0.08;
+      target.mouthOpen = 0.48 + Math.abs(swing) * 0.42;
+      target.mouthRound = 0.08;
+      target.mouthSmile = 0.92;
     }
 
     // Rich falling & post-fall recovery facial expressions (shared by big 3D pet AND small roamer!)

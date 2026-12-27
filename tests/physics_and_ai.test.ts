@@ -462,6 +462,8 @@ describe('JumpPhysics', () => {
     const wincePose = evalMany({ fallMood: 'afterFall', afterFallProgress: 0.12 });
     const hangPose = evalMany({ grabState: 'hang' });
     const climbPose = evalMany({ grabState: 'climb' });
+    const swingLeft = evalMany({ grabState: 'swing', swingAngle: 0.36 });
+    const swingRight = evalMany({ grabState: 'swing', swingAngle: -0.36 });
     const peekRight = evalMany({ peekBehind: 'right' });
     const peekLeft = evalMany({ peekBehind: 'left' });
     const fearPose = evalMany({ fallMood: 'fear' });
@@ -474,6 +476,14 @@ describe('JumpPhysics', () => {
     expect(fearPose.mouthSmile).toBeLessThan(-0.2);
     expect(hangPose.handTargetL[1]).toBeGreaterThan(0.7);
     expect(climbPose.browAngle).toBeLessThan(0);
+    // Swing keeps overhead two-hand grip, joyful forward smile, and tracks pendulum swingAngle!
+    expect(swingLeft.handTargetL[1]).toBeGreaterThan(0.9);
+    expect(swingLeft.handTargetR[1]).toBeGreaterThan(0.9);
+    expect(swingLeft.mouthSmile).toBeGreaterThan(0.8);
+    expect(swingLeft.leanZ).toBeGreaterThan(0.28);
+    expect(swingRight.leanZ).toBeLessThan(-0.28);
+    expect(swingLeft.headTiltZ).toBeGreaterThan(0.14);
+    expect(swingRight.headTiltZ).toBeLessThan(-0.14);
     // Right peek tilts head toward +X (-rotation.z) and grips card edge on left (-X)
     expect(peekRight.headTiltZ).toBeLessThan(-0.22);
     expect(peekRight.handTargetL[1]).toBeGreaterThan(0.15);

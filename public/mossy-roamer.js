@@ -117,7 +117,7 @@
   let curY = window.innerHeight - FRAME_H + FOOT_OFFSET - 10;
   let currentPerch = null;
   let perchRatioX = 0.5;
-  let mode = 'idle'; // 'idle' | 'walk' | 'jump' | 'drag' | 'fall' | 'hide' | 'hang' | 'climb'
+  let mode = 'idle'; // 'idle' | 'walk' | 'jump' | 'drag' | 'fall' | 'hide' | 'unhide' | 'hang' | 'climb' | 'swing'
   let hideState = null; // { el, side: 'top' | 'left' | 'right', ratio }
   let hideSeq = 0;
   let bubbleOffsetX = 0;
@@ -628,21 +628,90 @@
     return true;
   };
 
-  // Returns 'left' | 'right' | 'top' ONLY if that spot truly has room — otherwise returns null (never force a broken peek!)
+  const isCornerPeek = (side) => side === 'corner-left' || side === 'corner-right';
+  const basePeekSide = (side) => (side === 'corner-left' ? 'left' : side === 'corner-right' ? 'right' : side);
+
+  // Detect whether an upper card corner ('corner-left' | 'corner-right') has real side AND upper corner clearance
+  const hasCornerClearance = (el, cornerSide) => {
+    const target = resolveHideHost(el);
+    if (!(target instanceof Element)) return false;
+    const base = basePeekSide(cornerSide);
+    if (!hasSideClearance(target, base)) return false;
+    const r = target.getBoundingClientRect();
+    const bodyPx = getBodyPx();
+    const needTop = Math.round(bodyPx * 0.44 + SIZE * getHatLift()) + 10;
+    if (r.top < needTop) return false;
+    const testX = clamp(base === 'left' ? r.left - Math.round(SIZE * 0.18) : r.right + Math.round(SIZE * 0.18), 1, window.innerWidth - 1);
+    const testY = clamp(r.top - Math.round(bodyPx * 0.24), 1, window.innerHeight - 1);
+    const blockers = document.elementsFromPoint(testX, testY);
+    for (const b of blockers) {
+      if (b === iframe || b === peekBubble || b === target || b === document.body || b === document.documentElement) continue;
+      if (b.tagName === 'MAIN' || b.classList?.contains('wrap') || b.classList?.contains('grid')) continue;
+      if (b.matches && b.matches('.card, .photo-card, img, .carousel, .slide, .page-switcher, .controls, header, h1')) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  // Detect whether a card's bottom edge has real open vertical room to hang & swing without hitting cards/dock
+  const hasBottomClearance = (el, ratio = 0.5, allowTight = false) => {
+    const target = resolveHideHost(el);
+    if (!(target instanceof Element)) return false;
+    const r = target.getBoundingClientRect();
+    const bodyPx = getBodyPx();
+    if (r.width < Math.max(96, Math.round(SIZE * 0.72))) return false;
+    const minDrop = allowTight ? Math.round(bodyPx * 0.72) : Math.round(bodyPx * 1.15) + 46;
+    if (window.innerHeight - r.bottom < minDrop) return false;
+    const gripX = clamp(r.left + r.width * ratio, r.left + 44, r.right - 44);
+    const offsetsX = [-Math.round(bodyPx * 0.22), 0, Math.round(bodyPx * 0.22)];
+    const offsetsY = [Math.round(bodyPx * 0.34), Math.round(bodyPx * (allowTight ? 0.62 : 0.82))];
+    for (const ox of offsetsX) {
+      const tx = clamp(gripX + ox, 1, window.innerWidth - 1);
+      for (const oy of offsetsY) {
+        const ty = clamp(r.bottom + oy, 1, window.innerHeight - 1);
+        const blockers = document.elementsFromPoint(tx, ty);
+        for (const b of blockers) {
+          if (b === iframe || b === peekBubble || b === target || b === document.body || b === document.documentElement) continue;
+          if (b.tagName === 'MAIN' || b.classList?.contains('wrap') || b.classList?.contains('grid')) continue;
+          if (b.matches && b.matches('.card, .photo-card, img, .carousel, .slide, .page-switcher, header, h1')) {
+            return false;
+          }
+          if (!allowTight && b.matches && b.matches('.controls')) {
+            return false;
+          }
+        }
+      }
+    }
+    return true;
+  };
+
+  // Returns 'left' | 'right' | 'corner-left' | 'corner-right' | 'top' ONLY if that spot truly has room — otherwise null!
   const choosePeekSide = (el, requested, ratio = 0.5) => {
     if (requested === 'top') {
       return hasTopClearance(el, ratio) ? 'top' : null;
+    }
+    if (isCornerPeek(requested)) {
+      return hasCornerClearance(el, requested) ? requested : hasSideClearance(el, basePeekSide(requested)) ? basePeekSide(requested) : null;
     }
     if ((requested === 'left' || requested === 'right') && hasSideClearance(el, requested)) {
       return requested;
     }
     const leftOk = hasSideClearance(el, 'left');
     const rightOk = hasSideClearance(el, 'right');
-    if (leftOk && !rightOk) return 'left';
-    if (rightOk && !leftOk) return 'right';
-    if (leftOk && rightOk) {
+    let chosen = null;
+    if (leftOk && !rightOk) chosen = 'left';
+    else if (rightOk && !leftOk) chosen = 'right';
+    else if (leftOk && rightOk) {
       const r = resolveHideHost(el).getBoundingClientRect();
-      return r.left > window.innerWidth - r.right ? 'left' : 'right';
+      chosen = r.left > window.innerWidth - r.right ? 'left' : 'right';
+    }
+    if (chosen) {
+      const cornerOpt = `corner-${chosen}`;
+      if (hasCornerClearance(el, cornerOpt) && Math.random() < 0.44) {
+        return cornerOpt;
+      }
+      return chosen;
     }
     return hasTopClearance(el, ratio) ? 'top' : null;
   };
@@ -654,10 +723,10 @@
   const applyHideTransformAndClip = (el, side, ratio, slideT = 1) => {
     const r = el.getBoundingClientRect();
     const ease = 1 - Math.pow(1 - slideT, 3);
+    const bodyPx = getBodyPx();
     if (side === 'top') {
       // Exact perspective-scaled top hide (~48% of true projected body height):
       // hides feet, legs & lower belly behind the card border while eyes, brows, hair tuft & nose peek cleanly over the edge!
-      const bodyPx = getBodyPx();
       const standY = r.top - FRAME_H + FOOT_OFFSET;
       const hiddenDepth = Math.round(bodyPx * 0.48);
       const y = standY + hiddenDepth * ease;
@@ -672,30 +741,42 @@
         };
         if (peekBubble.style.opacity === '1') syncBubblePos();
       }
-    } else if (side === 'left') {
-      // Lean OUT to the LEFT; vertical card edge alone hides Mossy's right side & tucked legs (zero flat bottom cut!)
+    } else if (side === 'left' || side === 'corner-left') {
+      // Lean OUT to the LEFT (or diagonally around upper-left corner); vertical card edge alone hides Mossy's right side & tucked legs!
+      const corner = side === 'corner-left';
       const slideOut = Math.round(SIZE * 0.12 * ease);
       const x = r.left - FRAME_W / 2 + SIZE * 0.04 - slideOut;
-      const y = clamp(r.top + r.height * ratio - FRAME_H + FOOT_OFFSET + SIZE * 0.12, r.top - FRAME_H * 0.34, r.bottom - FRAME_H * 0.72);
+      const y = corner
+        ? r.top - FRAME_H + FOOT_OFFSET + Math.round(bodyPx * 0.54)
+        : clamp(r.top + r.height * ratio - FRAME_H + FOOT_OFFSET + SIZE * 0.12, r.top - FRAME_H * 0.34, r.bottom - FRAME_H * 0.72);
       applyPos(x, y, true);
       const clipRight = Math.max(0, Math.round(x + FRAME_W - r.left));
       iframe.style.clipPath = `inset(0px ${clipRight}px 0px 0px)`;
       if (bubbleAnchorOverride) {
-        bubbleAnchorOverride = { x: clamp(r.left - 34, 64, window.innerWidth - 64), y: Math.max(28, y + FRAME_H * 0.32) };
-        bubbleTiltDeg = -9;
+        bubbleAnchorOverride = {
+          x: clamp(r.left - 34, 64, window.innerWidth - 64),
+          y: Math.max(28, corner ? r.top - Math.round(bodyPx * 0.68 + SIZE * getHatLift() * 0.55) : y + FRAME_H * 0.32),
+        };
+        bubbleTiltDeg = corner ? -14 : -9;
         if (peekBubble.style.opacity === '1') syncBubblePos();
       }
     } else {
-      // Lean OUT to the RIGHT; vertical card edge alone hides Mossy's left side & tucked legs (zero flat bottom cut!)
+      // Lean OUT to the RIGHT (or diagonally around upper-right corner); vertical card edge alone hides Mossy's left side & tucked legs!
+      const corner = side === 'corner-right';
       const slideOut = Math.round(SIZE * 0.12 * ease);
       const x = r.right - FRAME_W / 2 - SIZE * 0.04 + slideOut;
-      const y = clamp(r.top + r.height * ratio - FRAME_H + FOOT_OFFSET + SIZE * 0.12, r.top - FRAME_H * 0.34, r.bottom - FRAME_H * 0.72);
+      const y = corner
+        ? r.top - FRAME_H + FOOT_OFFSET + Math.round(bodyPx * 0.54)
+        : clamp(r.top + r.height * ratio - FRAME_H + FOOT_OFFSET + SIZE * 0.12, r.top - FRAME_H * 0.34, r.bottom - FRAME_H * 0.72);
       applyPos(x, y, true);
       const clipLeft = Math.max(0, Math.round(r.right - x));
       iframe.style.clipPath = `inset(0px 0px 0px ${clipLeft}px)`;
       if (bubbleAnchorOverride) {
-        bubbleAnchorOverride = { x: clamp(r.right + 34, 64, window.innerWidth - 64), y: Math.max(28, y + FRAME_H * 0.32) };
-        bubbleTiltDeg = 9;
+        bubbleAnchorOverride = {
+          x: clamp(r.right + 34, 64, window.innerWidth - 64),
+          y: Math.max(28, corner ? r.top - Math.round(bodyPx * 0.68 + SIZE * getHatLift() * 0.55) : y + FRAME_H * 0.32),
+        };
+        bubbleTiltDeg = corner ? 14 : 9;
         if (peekBubble.style.opacity === '1') syncBubblePos();
       }
     }
@@ -710,14 +791,16 @@
     perchRatioX = ratio;
     mode = 'hide';
     hideState = { el, side: chosenSide, ratio };
+    const engineSide = basePeekSide(chosenSide);
+    const corner = isCornerPeek(chosenSide);
     send('face', 0);
-    send('roamPeek', chosenSide);
+    send('roamPeek', engineSide);
     if (withCamo && chameleonEnabled) {
       const hr = el.getBoundingClientRect();
       const sampleEl = el.querySelector('img') || el;
-      const sampleRatio = chosenSide === 'left' ? 0.08 : chosenSide === 'right' ? 0.92 : ratio;
+      const sampleRatio = engineSide === 'left' ? 0.08 : engineSide === 'right' ? 0.92 : ratio;
       const samplePx = hr.left + hr.width * sampleRatio;
-      const samplePy = chosenSide === 'top' ? hr.top + Math.min(28, hr.height * 0.18) : hr.top + hr.height * ratio;
+      const samplePy = chosenSide === 'top' || corner ? hr.top + Math.min(34, hr.height * 0.22) : hr.top + hr.height * ratio;
       const sample = syncEnvironmentLight(sampleEl, sampleRatio, samplePx, samplePy);
       const hex = toCamoHex(sample);
       camouflaged = true;
@@ -731,13 +814,15 @@
     applyHideTransformAndClip(el, chosenSide, ratio, 0.15);
     const r = el.getBoundingClientRect();
     if (Math.random() < 0.72 || sideExplicit) {
-      const label = chosenSide === 'top' ? 'Shh... hiding!' : 'Peekaboo!';
-      const ax = chosenSide === 'top' ? r.left + r.width * ratio : chosenSide === 'left' ? r.left - 34 : r.right + 34;
+      const label = chosenSide === 'top' ? 'Shh... hiding!' : corner ? 'Ooh, peeking!' : 'Peekaboo!';
+      const ax = chosenSide === 'top' ? r.left + r.width * ratio : engineSide === 'left' ? r.left - 34 : r.right + 34;
       const ay =
         chosenSide === 'top'
           ? r.top - Math.round(getBodyPx() * 0.64 + SIZE * getHatLift())
-          : r.top + r.height * ratio - Math.round(SIZE * (0.48 + getHatLift() * 0.5));
-      showPeekBubble(label, ax, ay, 2100, chosenSide === 'left' ? -9 : chosenSide === 'right' ? 9 : 0);
+          : corner
+            ? r.top - Math.round(getBodyPx() * 0.68 + SIZE * getHatLift() * 0.55)
+            : r.top + r.height * ratio - Math.round(SIZE * (0.48 + getHatLift() * 0.5));
+      showPeekBubble(label, ax, ay, 2100, engineSide === 'left' ? (corner ? -14 : -9) : engineSide === 'right' ? (corner ? 14 : 9) : 0);
     }
 
     const t0 = performance.now();
@@ -766,19 +851,23 @@
     const startX = curX;
     const startY = curY;
     const outOffset = Math.round(SIZE * 0.22);
+    const engineSide = basePeekSide(chosenSide);
+    const corner = isCornerPeek(chosenSide);
     const targetX =
-      chosenSide === 'left'
+      engineSide === 'left'
         ? r.left - FRAME_W / 2 - outOffset
         : r.right - FRAME_W / 2 + outOffset;
-    const targetY = clamp(
-      r.top + r.height * ratio - FRAME_H + FOOT_OFFSET + SIZE * 0.12,
-      r.top - FRAME_H * 0.34,
-      r.bottom - FRAME_H * 0.72,
-    );
+    const targetY = corner
+      ? r.top - FRAME_H + FOOT_OFFSET + Math.round(getBodyPx() * 0.54)
+      : clamp(
+          r.top + r.height * ratio - FRAME_H + FOOT_OFFSET + SIZE * 0.12,
+          r.top - FRAME_H * 0.34,
+          r.bottom - FRAME_H * 0.72,
+        );
     const t0 = performance.now();
     const DUR = 0.44;
     mode = 'jump';
-    send('face', chosenSide === 'left' ? -1 : 1);
+    send('face', engineSide === 'left' ? -1 : 1);
     send('roamJump', { phase: 'rise', duration: 0.16, flip: false });
     let fell = false;
 
@@ -829,12 +918,16 @@
     if (!rawEl) return false;
 
     const el = resolveHideHost(rawEl);
-    const chosenSide = forceSide && (side === 'left' || side === 'right' || side === 'top') ? side : choosePeekSide(el, side, ratio);
+    const chosenSide =
+      forceSide && (side === 'left' || side === 'right' || side === 'top' || isCornerPeek(side))
+        ? side
+        : choosePeekSide(el, side, ratio);
     if (!chosenSide) {
       // Not enough room to hide or peek cleanly here — do NOT clip awkwardly!
       return false;
     }
     const seq = ++hideSeq;
+    const engineSide = basePeekSide(chosenSide);
 
     if (immediate || reducedMotion) {
       startHideClipPose(el, chosenSide, ratio, withCamo, side !== undefined);
@@ -859,7 +952,7 @@
           startHideClipPose(el, 'top', ratio, withCamo, side !== undefined);
         });
       } else {
-        const cornerRatio = chosenSide === 'left' ? 0.08 : 0.92;
+        const cornerRatio = engineSide === 'left' ? 0.08 : 0.92;
         walkAlongSurface(el, cornerRatio, WALK_EDGE_SPEED, () => {
           if (destroyed || seq !== hideSeq || mode === 'drag') return;
           stepDownToHide(el, chosenSide, ratio, withCamo, side !== undefined, seq);
@@ -876,7 +969,7 @@
       walkThenPeek();
     } else {
       // First hop cleanly onto the card itself (never teleport straight into a corner peek!)
-      const entryRatio = chosenSide === 'left' ? 0.28 : chosenSide === 'right' ? 0.72 : clamp(ratio, 0.2, 0.8);
+      const entryRatio = engineSide === 'left' ? 0.28 : engineSide === 'right' ? 0.72 : clamp(ratio, 0.2, 0.8);
       launchJumpTo(el, entryRatio, undefined, '', () => {
         if (destroyed || seq !== hideSeq || mode === 'drag') return;
         walkThenPeek();
@@ -885,28 +978,104 @@
     return true;
   };
 
+  // Animated pop-out unhide with ease-out-back overshoot, live clip-path reveal, color morph, sparkles & wave!
   const popOutFromHide = (line = '') => {
     if (mode !== 'hide' && !hideState) return;
-    hideSeq++;
+    const seq = ++hideSeq;
     stopMotion();
+    clearTimeout(camoTimer);
     const el = hideState?.el || currentPerch;
     const side = hideState?.side || 'top';
     const ratio = hideState?.ratio ?? 0.5;
-    clearHideClip();
+    const engineSide = basePeekSide(side);
+    const corner = isCornerPeek(side);
+    const bodyPx = getBodyPx();
+    const padX = (FRAME_W - SIZE) / 2;
+    const msgLine = line || 'Ta-da! Peekaboo!';
     camouflaged = false;
-    mode = 'idle';
-    if (el) {
-      const r = el.getBoundingClientRect();
-      if (side === 'top') applyPos(r.left + r.width * ratio - FRAME_W / 2, r.top - FRAME_H + FOOT_OFFSET);
-      else if (side === 'left') applyPos(r.left - FRAME_W / 2 - SIZE * 0.16, r.top + r.height * ratio - FRAME_H + FOOT_OFFSET, true);
-      else applyPos(r.right - FRAME_W / 2 + SIZE * 0.16, r.top + r.height * ratio - FRAME_H + FOOT_OFFSET, true);
+
+    const finalizeUnhide = () => {
+      if (destroyed || seq !== hideSeq) return;
+      clearHideClip();
+      mode = 'idle';
+      if (engineSide !== 'top' && el) {
+        window.setTimeout(() => {
+          if (!destroyed && seq === hideSeq && mode === 'idle') launchJumpTo(el, 0.5, 'wave', '');
+        }, 220);
+      }
+    };
+
+    // Fire reveal IMMEDIATELY so wave, yellow sparkles, giggle & GPU color morph animate simultaneously with pop-out!
+    send('reveal', { line: msgLine, color: currentColor });
+
+    if (!el || reducedMotion) {
+      if (el) {
+        const r = el.getBoundingClientRect();
+        if (engineSide === 'top') applyPos(r.left + r.width * ratio - FRAME_W / 2, r.top - FRAME_H + FOOT_OFFSET);
+        else if (engineSide === 'left') applyPos(clamp(r.left - FRAME_W / 2 - SIZE * 0.34, -padX + 4, window.innerWidth - FRAME_W + padX - 4), r.top + r.height * ratio - FRAME_H + FOOT_OFFSET, true);
+        else applyPos(clamp(r.right - FRAME_W / 2 + SIZE * 0.34, -padX + 4, window.innerWidth - FRAME_W + padX - 4), r.top + r.height * ratio - FRAME_H + FOOT_OFFSET, true);
+      }
+      finalizeUnhide();
+      return;
     }
-    send('reveal', { line, color: currentColor });
-    if (side !== 'top') {
-      window.setTimeout(() => {
-        if (!destroyed && mode === 'idle' && el) launchJumpTo(el, 0.5, 'wave', '');
-      }, 260);
-    }
+
+    const r = el.getBoundingClientRect();
+    const startX = curX;
+    const startY = curY;
+    const endX =
+      engineSide === 'top'
+        ? clamp(r.left + r.width * ratio - FRAME_W / 2, r.left + 12 - FRAME_W / 2, r.right - 12 - FRAME_W / 2)
+        : engineSide === 'left'
+          ? clamp(r.left - FRAME_W / 2 - Math.round(SIZE * 0.36), -padX + 4, window.innerWidth - FRAME_W + padX - 4)
+          : clamp(r.right - FRAME_W / 2 + Math.round(SIZE * 0.36), -padX + 4, window.innerWidth - FRAME_W + padX - 4);
+    const endY =
+      engineSide === 'top'
+        ? r.top - FRAME_H + FOOT_OFFSET
+        : corner
+          ? r.top - FRAME_H + FOOT_OFFSET + Math.round(bodyPx * 0.14)
+          : startY - Math.round(bodyPx * 0.08);
+
+    mode = 'unhide';
+    bubbleAnchorOverride = null;
+    const t0 = performance.now();
+    const DUR = 0.42;
+    const easeOutBack = (u) => {
+      const c1 = 1.70158;
+      const c3 = c1 + 1;
+      return 1 + c3 * Math.pow(u - 1, 3) + c1 * Math.pow(u - 1, 2);
+    };
+
+    const step = (now) => {
+      if (destroyed || seq !== hideSeq || mode !== 'unhide') return;
+      const u = Math.min(1, (now - t0) / 1000 / DUR);
+      const pop = easeOutBack(u);
+      const x = startX + (endX - startX) * pop;
+      const y = startY + (endY - startY) * pop - Math.sin(u * Math.PI) * (engineSide === 'top' ? 6 : 12);
+      applyPos(x, y, true);
+
+      // Smoothly open clip-path to 'none' ahead of overshoot apex so full body & wave hand appear cleanly!
+      const clipScale = Math.max(0, 1 - u * 1.45);
+      if (clipScale <= 0.01) {
+        iframe.style.clipPath = 'none';
+      } else if (engineSide === 'top') {
+        const clipBottom = Math.max(0, Math.round((y + FRAME_H - r.top) * clipScale));
+        iframe.style.clipPath = clipBottom > 0 ? `inset(0px 0px ${clipBottom}px 0px)` : 'none';
+      } else if (engineSide === 'left') {
+        const clipRight = Math.max(0, Math.round((x + FRAME_W - r.left) * clipScale));
+        iframe.style.clipPath = clipRight > 0 ? `inset(0px ${clipRight}px 0px 0px)` : 'none';
+      } else {
+        const clipLeft = Math.max(0, Math.round((r.right - x) * clipScale));
+        iframe.style.clipPath = clipLeft > 0 ? `inset(0px 0px 0px ${clipLeft}px)` : 'none';
+      }
+
+      if (u < 1) {
+        animRaf = requestAnimationFrame(step);
+      } else {
+        applyPos(endX, endY, true);
+        finalizeUnhide();
+      }
+    };
+    animRaf = requestAnimationFrame(step);
   };
 
   // Touched while peeking: get startled with fear expression and DROP onto the next bottom card or ground!
@@ -922,9 +1091,10 @@
     currentPerch = null;
     if (el) {
       const r = el.getBoundingClientRect();
-      if (side === 'left') {
+      const base = basePeekSide(side);
+      if (base === 'left') {
         applyPos(r.left - FRAME_W / 2 - SIZE * 0.34, r.top + r.height * ratio - FRAME_H + FOOT_OFFSET + 10, true);
-      } else if (side === 'right') {
+      } else if (base === 'right') {
         applyPos(r.right - FRAME_W / 2 + SIZE * 0.34, r.top + r.height * ratio - FRAME_H + FOOT_OFFSET + 10, true);
       } else {
         applyPos(r.left + r.width * ratio - FRAME_W / 2, r.top - FRAME_H + FOOT_OFFSET - 12, true);
@@ -970,8 +1140,112 @@
     animTimer = 0;
     send('roamWalk', false);
     send('roamRun', false);
+    send('roamSwing', 0);
     send('roamGrab', 'none');
     send('roamFall', 'none');
+  };
+
+  /**
+   * Hang from the lower (bottom) border of an outer card with both raised hands facing forward,
+   * execute a real damped pendulum swing beneath the card, then drop cleanly!
+   */
+  const hangBottomAndSwing = (target, ratioX = 0.5, allowTight = false) => {
+    if (destroyed || mode === 'drag') return false;
+    const rawEl = typeof target === 'string' ? document.querySelector(target) : target;
+    if (!rawEl) return false;
+    const el = resolveHideHost(rawEl);
+    if (!hasBottomClearance(el, ratioX, allowTight)) return false;
+
+    const seq = ++hideSeq;
+    stopMotion();
+    if (hideState) clearHideClip();
+    if (camouflaged) reveal();
+
+    const beginApproach = () => {
+      if (destroyed || seq !== hideSeq || mode === 'drag') return;
+      const r = el.getBoundingClientRect();
+      const bodyPx = getBodyPx();
+      const gripX = clamp(r.left + r.width * ratioX, r.left + 44, r.right - 44);
+      const anchorX = gripX - FRAME_W / 2;
+      const anchorY = r.bottom + Math.round(bodyPx * 1.12) - (FRAME_H - FOOT_OFFSET);
+      const startX = curX;
+      const startY = curY;
+      const dist = Math.hypot(anchorX - startX, anchorY - startY);
+      const JUMP_DUR = reducedMotion ? 0.05 : clamp(dist / 320, 0.36, 0.80);
+      const JUMP_ARC = clamp(18 + dist * 0.12, 18, 68);
+      const SWING_DUR = 3.2;
+      const swingRadius = Math.round(bodyPx * 0.88);
+      let stage = 'approach';
+      let swingStart = 0;
+
+      mode = 'jump';
+      currentPerch = null;
+      send('face', anchorX >= startX ? 1 : -1);
+      send('roamJump', { phase: 'rise', duration: 0.24, flip: false });
+
+      const t0 = performance.now();
+      const step = (now) => {
+        if (destroyed || seq !== hideSeq || (mode !== 'jump' && mode !== 'swing')) return;
+        const elapsed = Math.max(0, (now - t0) / 1000);
+        if (stage === 'approach') {
+          const u = Math.min(1, elapsed / JUMP_DUR);
+          const x = startX + (anchorX - startX) * u;
+          const y = startY + (anchorY - startY) * u - Math.sin(u * Math.PI) * JUMP_ARC;
+          applyPos(x, y, true);
+          if (u < 1) {
+            animRaf = requestAnimationFrame(step);
+            return;
+          }
+          stage = 'swing';
+          mode = 'swing';
+          swingStart = now;
+          send('roamJump', { phase: 'idle', duration: 0.1, flip: false });
+          send('roamGrab', 'swing');
+          send('face', 0);
+          send('say', 'Wheee! Swinging!', 2.2);
+          animRaf = requestAnimationFrame(step);
+          return;
+        }
+
+        const st = Math.max(0, (now - swingStart) / 1000);
+        if (st >= SWING_DUR) {
+          const finalKick = Math.cos(st * 4.4) * Math.exp(-0.24 * st) * 185;
+          send('roamSwing', 0);
+          send('roamGrab', 'none');
+          startGravityDrop(finalKick, -85);
+          return;
+        }
+        const angle = reducedMotion ? 0 : Math.exp(-0.24 * st) * 0.56 * Math.sin(st * 4.4);
+        const liveR = el.getBoundingClientRect();
+        const liveGripX = clamp(liveR.left + liveR.width * ratioX, liveR.left + 44, liveR.right - 44);
+        const liveAnchorX = liveGripX - FRAME_W / 2;
+        const liveAnchorY = liveR.bottom + Math.round(bodyPx * 1.12) - (FRAME_H - FOOT_OFFSET);
+        const sx = liveAnchorX + Math.sin(angle) * swingRadius;
+        const sy = liveAnchorY - Math.round(swingRadius * (1 - Math.cos(angle)));
+        applyPos(sx, sy, true);
+        send('roamSwing', angle);
+        animRaf = requestAnimationFrame(step);
+      };
+      animRaf = requestAnimationFrame(step);
+    };
+
+    // If standing on top of this card, walk to its nearer edge first instead of teleporting straight through the card!
+    const rNow = el.getBoundingClientRect();
+    const myFeetY = curY + FRAME_H - FOOT_OFFSET;
+    const myCx = curX + FRAME_W / 2;
+    if (
+      !reducedMotion &&
+      currentPerch === el &&
+      Math.abs(myFeetY - rNow.top) < 28 &&
+      myCx >= rNow.left - 18 &&
+      myCx <= rNow.right + 18
+    ) {
+      const edgeRatio = ratioX < 0.5 ? 0.12 : 0.88;
+      walkAlongSurface(el, edgeRatio, WALK_EDGE_SPEED, beginApproach);
+    } else {
+      beginApproach();
+    }
+    return true;
   };
 
   /**
@@ -1682,7 +1956,7 @@
       currentOutfit = msg.outfit || 'none';
       if (peekBubble && peekBubble.style.opacity === '1') syncBubblePos();
     } else if (msg.mossyEvent === 'speech') {
-      if (mode === 'hide' || hideState) return;
+      if (mode === 'hide' || (hideState && mode !== 'unhide')) return;
       if (!msg.text) {
         hidePeekBubble();
         return;
@@ -1755,12 +2029,18 @@
       return;
     }
 
-    // 20% chance: hide behind the card ONLY if an outer edge (or top) genuinely has open clearance!
+    // 18% chance: hang from the lower edge of a visible card and do a joyful damped pendulum swing!
+    if (Math.random() < 0.18) {
+      const swung = swingBottom();
+      if (swung) return;
+    }
+
+    // 20% chance: hide behind the card (side, upper corner, or top) ONLY if an outer edge genuinely has open clearance!
     if (currentPerch && Math.random() < 0.20) {
       const hostEl = resolveHideHost(currentPerch);
       const side = choosePeekSide(hostEl);
       if (side) {
-        hideBehind(hostEl, side, side === 'top' ? 0.5 : 0.44, chameleonEnabled);
+        hideBehind(hostEl, side, side === 'top' ? 0.5 : isCornerPeek(side) ? 0.14 : 0.44, chameleonEnabled);
         return;
       }
     }
@@ -1959,6 +2239,66 @@
     return false;
   };
 
+  // Pick the best visible card upper corner ('left' | 'right' or auto) with real side + top clearance!
+  const peekCorner = (side, withCamo = chameleonEnabled) => {
+    if (destroyed || mode === 'drag') return false;
+    const seen = new Set();
+    const raw = Array.from(document.querySelectorAll('.card, .photo-card, .carousel, [data-mossy-perch]'));
+    const myCx = curX + FRAME_W / 2;
+    const myCy = curY + FRAME_H - FOOT_OFFSET;
+    const sides = side === 'left' || side === 'right' ? [`corner-${side}`] : ['corner-right', 'corner-left'];
+    let best = null;
+    for (const rEl of raw) {
+      const el = resolveHideHost(rEl);
+      if (seen.has(el) || el === iframe || el.hasAttribute('data-mossy-skip')) continue;
+      seen.add(el);
+      const r = el.getBoundingClientRect();
+      if (r.bottom < 80 || r.top > window.innerHeight - 60) continue;
+      for (const cs of sides) {
+        if (!hasCornerClearance(el, cs)) continue;
+        const edgeX = cs === 'corner-left' ? r.left : r.right;
+        const dist = Math.hypot(edgeX - myCx, r.top - myCy);
+        if (!best || dist < best.dist) best = { el, cs, dist };
+      }
+    }
+    if (best) {
+      return hideBehind(best.el, best.cs, 0.14, withCamo, true, false);
+    }
+    send('say', 'No corner room here!', 1.5);
+    return false;
+  };
+
+  // Pick the best visible card bottom edge with real clearance below it to hang & swing!
+  const swingBottom = (target, ratioX = 0.5) => {
+    if (destroyed || mode === 'drag') return false;
+    if (target) {
+      return hangBottomAndSwing(target, ratioX, true);
+    }
+    const seen = new Set();
+    const raw = Array.from(document.querySelectorAll('.card, .photo-card, .carousel, [data-mossy-perch]'));
+    const myCx = curX + FRAME_W / 2;
+    const myCy = curY + FRAME_H - FOOT_OFFSET;
+    for (const allowTight of [false, true]) {
+      let best = null;
+      for (const rEl of raw) {
+        const el = resolveHideHost(rEl);
+        if (seen.has(el) && !allowTight) continue;
+        if (el === iframe || el.hasAttribute('data-mossy-skip')) continue;
+        if (!allowTight) seen.add(el);
+        const r = el.getBoundingClientRect();
+        if (r.bottom < 60 || r.bottom > window.innerHeight - 40) continue;
+        if (!hasBottomClearance(el, ratioX, allowTight)) continue;
+        const dist = Math.hypot(r.left + r.width * ratioX - myCx, r.bottom - myCy);
+        if (!best || dist < best.dist) best = { el, dist };
+      }
+      if (best) {
+        return hangBottomAndSwing(best.el, ratioX, allowTight);
+      }
+    }
+    send('say', 'No room to swing here!', 1.5);
+    return false;
+  };
+
   window.MossyRoamer = {
     goTo,
     walkTo: (target, ratioX = 0.5) => {
@@ -1967,7 +2307,9 @@
     },
     hideBehind,
     peekBest,
+    peekCorner,
     hideTopBest,
+    swingBottom,
     climbText: grabAndClimb,
     popOut: popOutFromHide,
     hopRandom: () => {
@@ -2045,9 +2387,9 @@
         ? (() => {
             const hr = hideState.el.getBoundingClientRect();
             const sampleEl = hideState.el.querySelector('img') || hideState.el;
-            const sr = hideState.side === 'left' ? 0.08 : hideState.side === 'right' ? 0.92 : hideState.ratio;
+            const sr = basePeekSide(hideState.side) === 'left' ? 0.08 : basePeekSide(hideState.side) === 'right' ? 0.92 : hideState.ratio;
             const px = hr.left + hr.width * sr;
-            const py = hideState.side === 'top' ? hr.top + Math.min(28, hr.height * 0.18) : hr.top + hr.height * hideState.ratio;
+            const py = hideState.side === 'top' || isCornerPeek(hideState.side) ? hr.top + Math.min(34, hr.height * 0.22) : hr.top + hr.height * hideState.ratio;
             return syncEnvironmentLight(sampleEl, sr, px, py);
           })()
         : (() => {
