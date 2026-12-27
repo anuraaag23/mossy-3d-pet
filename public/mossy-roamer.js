@@ -138,7 +138,7 @@
     return LANDING_ACTIONS[idx];
   };
 
-  /** Hop/run smoothly along a parabolic arc to land on a DOM element. */
+  /** Hop smoothly with real anticipation crouch -> ballistic gravity arc -> landing squash! */
   const goTo = (target, landingAction, sayLine) => {
     if (destroyed) return;
     const el = typeof target === 'string' ? document.querySelector(target) : target;
@@ -166,36 +166,75 @@
     traveling = true;
     const dir = dx >= 0 ? 1 : -1;
     const isFlip = landingAction === 'backflip' || (Math.abs(dy) > 90 && Math.random() < 0.35);
-    const duration = Math.max(480, Math.min(1150, 420 + dist * 0.85));
-    const arcHeight = Math.min(170, Math.max(60, Math.abs(dx) * 0.22 + (dy < 0 ? 75 : 40)));
-    const t0 = performance.now();
 
+    // Real ballistic physics (screen Y downward, so UP is negative)
+    const GRAVITY = 2400;
+    const arcHeight = Math.min(185, Math.max(72, Math.abs(dx) * 0.24 + (dy < 0 ? 84 : 52)));
+    const apexY = Math.min(startY, dest.y) - arcHeight;
+    const hUp = Math.max(28, startY - apexY);
+    const hDown = Math.max(28, dest.y - apexY);
+    const vy0 = -Math.sqrt(2 * GRAVITY * hUp);
+    const tUp = Math.sqrt((2 * hUp) / GRAVITY);
+    const tDown = Math.sqrt((2 * hDown) / GRAVITY);
+    const flightSec = tUp + tDown;
+    const ANTICIPATION_SEC = isFlip ? 0.22 : 0.18;
+    const LAND_SETTLE_SEC = 0.22;
+
+    const t0 = performance.now();
+    let stage = 'anticipation';
     send('face', dir);
-    send('roamRun', true);
+    send('roamJump', { phase: 'anticipation', duration: ANTICIPATION_SEC, flip: isFlip });
 
     const step = (now) => {
       if (destroyed) return;
-      const t = Math.min(1, (now - t0) / duration);
-      const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
-      const liveDest = getPerchCoords(el, perchRatioX);
-      const x = startX + (liveDest.x - startX) * ease;
-      const y = startY + (liveDest.y - startY) * ease - Math.sin(Math.PI * t) * arcHeight;
-      applyPos(x, y);
+      const elapsed = (now - t0) / 1000;
 
-      if (t < 1) {
+      if (elapsed < ANTICIPATION_SEC) {
+        // Stay planted on source surface while coiling into deep crouch!
         animRaf = requestAnimationFrame(step);
-      } else {
-        traveling = false;
-        send('roamRun', false);
+        return;
+      }
+
+      const ft = elapsed - ANTICIPATION_SEC;
+      if (ft < flightSec) {
+        const liveDest = getPerchCoords(el, perchRatioX);
+        const u = ft / flightSec;
+        const x = startX + (liveDest.x - startX) * u;
+        const deltaDestY = (liveDest.y - dest.y) * u;
+        const y = startY + vy0 * ft + 0.5 * GRAVITY * ft * ft + deltaDestY;
+        applyPos(x, y);
+
+        let nextStage = 'apex';
+        if (ft < tUp - 0.08) nextStage = 'rise';
+        else if (ft > tUp + 0.08) nextStage = 'fall';
+        if (nextStage !== stage) {
+          stage = nextStage;
+          send('roamJump', { phase: nextStage, duration: nextStage === 'apex' ? 0.18 : 0.28, flip: isFlip });
+        }
+        animRaf = requestAnimationFrame(step);
+        return;
+      }
+
+      if (stage !== 'land') {
+        stage = 'land';
+        const liveDest = getPerchCoords(el, perchRatioX);
+        applyPos(liveDest.x, liveDest.y);
+        send('roamJump', { phase: 'land', duration: 0.28, flip: false });
         send('face', 0);
-        const act = pickLandingAction(landingAction || (isFlip ? 'backflip' : undefined));
-        send(act);
         const customSay = sayLine || el.getAttribute('data-mossy-say');
         if (customSay) {
           send('say', customSay);
         } else if (Math.random() < 0.45) {
           send('say', DEFAULT_LINES[Math.floor(Math.random() * DEFAULT_LINES.length)]);
         }
+      }
+
+      if (ft < flightSec + LAND_SETTLE_SEC) {
+        animRaf = requestAnimationFrame(step);
+      } else {
+        traveling = false;
+        const postAct = isFlip && landingAction === 'backflip' ? undefined : landingAction;
+        if (postAct) send(pickLandingAction(postAct));
       }
     };
     animRaf = requestAnimationFrame(step);

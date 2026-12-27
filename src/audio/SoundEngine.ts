@@ -388,6 +388,60 @@ export class SoundEngine {
     osc.stop(t0 + 0.3);
   }
 
+  /** Springy takeoff lift combining airy push-off whoosh and soft upward boing. */
+  public playTakeoff(): void {
+    if (!this.ready() || !this.ctx || !this.sfxGain) return;
+    this.playBoing();
+    if (!this.noiseBuffer) return;
+    const t0 = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.value = 1.6;
+    bp.frequency.setValueAtTime(420, t0);
+    bp.frequency.exponentialRampToValueAtTime(1750, t0 + 0.16);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, t0);
+    g.gain.linearRampToValueAtTime(0.06, t0 + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.2);
+    src.connect(bp).connect(g).connect(this.sfxGain);
+    src.start(t0);
+    src.stop(t0 + 0.22);
+  }
+
+  /** Cushioned plush landing impact thump with subtle radiating air puff. */
+  public playLandThump(intensity = 1): void {
+    if (!this.ready() || !this.ctx || !this.sfxGain) return;
+    const t0 = this.ctx.currentTime;
+    const amt = clamp(intensity, 0.35, 1.5);
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(145, t0);
+    osc.frequency.exponentialRampToValueAtTime(44, t0 + 0.11);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, t0);
+    g.gain.linearRampToValueAtTime(0.11 * amt, t0 + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.15);
+    osc.connect(g).connect(this.sfxGain);
+    osc.start(t0);
+    osc.stop(t0 + 0.16);
+    if (this.noiseBuffer) {
+      const puff = this.ctx.createBufferSource();
+      puff.buffer = this.noiseBuffer;
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(720, t0);
+      lp.frequency.exponentialRampToValueAtTime(240, t0 + 0.14);
+      const pg = this.ctx.createGain();
+      pg.gain.setValueAtTime(0.045 * amt, t0);
+      pg.gain.exponentialRampToValueAtTime(0.001, t0 + 0.15);
+      puff.connect(lp).connect(pg).connect(this.sfxGain);
+      puff.start(t0);
+      puff.stop(t0 + 0.16);
+    }
+  }
+
   public playFootstep(intensity = 1): void {
     if (!this.ready() || !this.ctx || !this.sfxGain) return;
     const t0 = this.ctx.currentTime;

@@ -29,6 +29,7 @@ import {
 } from '../core/storage';
 import { parseEmbedConfig } from '../core/embedConfig';
 import { CollisionWorld, MOSSY_METRICS, sculptedFaceZ, type CapsuleProxy } from '../physics/CollisionWorld';
+import { JumpPhysics, type JumpPhase } from '../physics/JumpPhysics';
 import { SoftBodySim } from '../physics/SoftBody';
 import { solveTwoBoneIK } from '../physics/TwoBoneIK';
 import { ToyPhysics } from '../physics/ToyPhysics';
@@ -99,6 +100,7 @@ export class MossyEngine {
   private readonly studio: StudioRig;
   private readonly cameraRig = new CameraRig();
   private readonly collision = new CollisionWorld();
+  private readonly jumpPhysics = new JumpPhysics();
   private readonly softBody = new SoftBodySim();
   private readonly toyPhysics = new ToyPhysics(0.28);
   private readonly anim = new AnimationStateMachine();
@@ -137,6 +139,14 @@ export class MossyEngine {
     maxLife: number;
     active: boolean;
   }> = [];
+  private readonly landingPuffs: Array<{
+    sprite: THREE.Sprite;
+    vel: THREE.Vector3;
+    life: number;
+    maxLife: number;
+    active: boolean;
+  }> = [];
+  private landingPuffTex: THREE.CanvasTexture | null = null;
   private bitesTaken = 0;
   private swallowedThisEat = false;
   private readonly toyMesh: THREE.Mesh;
@@ -169,8 +179,6 @@ export class MossyEngine {
   private moveTarget = new THREE.Vector2(0, 0);
   private hasMoveTarget = false;
   private running = false;
-  private flipActive = false;
-  private windup: { vy: number; at: number; flip?: boolean } | null = null;
   private kickState: { t: number; footIdx: number } | null = null;
   private sneezedThisAct = false;
   private bubbleWaveTimer = 0;
@@ -454,6 +462,7 @@ export class MossyEngine {
     this.cookieMesh = this.buildCookieProp();
     this.studio.scene.add(this.cookieMesh);
     this.initCookieCrumbPool();
+    this.initLandingPuffPool();
     this.cryFx = new CryParticleSystem(this.studio.scene, MOSSY_METRICS.FLOOR_Y);
     this.bubbleFx = new BubbleParticleSystem(this.studio.scene, MOSSY_METRICS.FLOOR_Y);
     this.confettiFx = new ConfettiParticleSystem(this.studio.scene, MOSSY_METRICS.FLOOR_Y);
@@ -1399,10 +1408,67 @@ export class MossyEngine {
     }
   }
 
+  private initLandingPuffPool(): void {
+    const c = document.createElement('canvas');
+    c.width = 128;
+    c.height = 128;
+    const ctx = c.getContext('2d');
+    if (ctx) {
+      const grad = ctx.createRadialGradient(64, 64, 4, 64, 64, 62);
+      grad.addColorStop(0, 'rgba(246, 250, 240, 0.9)');
+      grad.addColorStop(0.45, 'rgba(232, 242, 224, 0.45)');
+      grad.addColorStop(1, 'rgba(232, 242, 224, 0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 128, 128);
+    }
+    this.landingPuffTex = new THREE.CanvasTexture(c);
+    for (let i = 0; i < 14; i++) {
+      const mat = new THREE.SpriteMaterial({
+        map: this.landingPuffTex,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      });
+      const sprite = new THREE.Sprite(mat);
+      sprite.visible = false;
+      this.studio.scene.add(sprite);
+      this.landingPuffs.push({
+        sprite,
+        vel: new THREE.Vector3(),
+        life: 0,
+        maxLife: 0.48,
+        active: false,
+      });
+    }
+  }
+
+  private spawnLandingPuffs(origin: THREE.Vector3, intensity: number): void {
+    const count = clamp(Math.round(8 + intensity * 0.9), 8, 14);
+    const speedBase = clamp(1.3 + intensity * 0.25, 1.4, 3.2);
+    for (let i = 0; i < count; i++) {
+      const p = this.landingPuffs[i];
+      if (!p) break;
+      const angle = (i / count) * Math.PI * 2 + rand(-0.22, 0.22);
+      const sp = speedBase * rand(0.75, 1.2);
+      p.active = true;
+      p.life = 0;
+      p.maxLife = rand(0.36, 0.56);
+      p.sprite.visible = true;
+      p.sprite.position.set(
+        origin.x + Math.cos(angle) * 0.68,
+        MOSSY_METRICS.FLOOR_Y + 0.14,
+        origin.z + Math.sin(angle) * 0.36 + 0.16,
+      );
+      const sz = rand(0.36, 0.56);
+      p.sprite.scale.set(sz * 1.35, sz * 0.72, 1);
+      p.vel.set(Math.cos(angle) * sp * 1.15, rand(0.42, 0.95) * clamp(intensity / 5.5, 0.5, 1.2), Math.sin(angle) * sp * 0.8);
+      p.sprite.material.opacity = clamp(0.42 + intensity * 0.032, 0.38, 0.68);
+    }
+  }
+
   private hop(vy: number, flip = false): void {
-    if (this.pos.y < 0.06 && !this.windup) {
-      this.windup = { vy, at: this.simTime + 0.14, flip };
-      this.softBody.addSquashVelocity(-3.5);
+    if (this.jumpPhysics.requestJump(vy, flip, this.pos.y)) {
+      this.softBody.addSquashVelocity(-5.2);
     }
   }
 
@@ -1411,19 +1477,18 @@ export class MossyEngine {
       say: (text, sec) => this.say(text, sec),
       jump: () => {
         this.wake();
-        this.startAction('jump', 1.15);
-        this.hop(7.4);
+        this.startAction('jump', 1.22);
+        this.hop(6.05);
         this.need('fun', 0.08);
         this.say('Boing!', 1.5);
       },
       backflip: () => {
         this.wake();
-        this.startAction('jump', 1.25);
+        this.startAction('jump', 1.32);
         this.flipDirection = -1;
-        this.hop(7.35, true);
+        this.hop(6.45, true);
         this.need('fun', 0.16);
         this.need('energy', -0.04);
-        this.sound.playWhoosh();
         this.sound.playExcited();
         this.say('Backflip! Wheeee!', 1.9);
       },
@@ -1990,10 +2055,10 @@ export class MossyEngine {
 
     if (this.simTime - this.lastTapTime < 0.3) {
       this.lastTapTime = 0;
+      this.startAction('jump', 1.32);
       this.flipDirection = -1;
-      this.hop(7.35, true);
+      this.hop(6.45, true);
       this.need('fun', 0.14);
-      this.sound.playWhoosh();
       this.sound.playExcited();
       this.say('Wheeee! Backflip!', 1.8);
       return;
@@ -2066,11 +2131,49 @@ export class MossyEngine {
   };
 
   private handleMessage = (e: MessageEvent): void => {
-    const data = e.data as { petCmd?: keyof MossyCommandApi | 'face' | 'roamRun'; arg?: unknown } | null;
+    const data = e.data as { petCmd?: keyof MossyCommandApi | 'face' | 'roamRun' | 'roamJump'; arg?: unknown } | null;
     if (e.source !== window.parent || !data?.petCmd) return;
     const cmd = data.petCmd;
     if (cmd === 'face') {
       if (data.arg === -1 || data.arg === 0 || data.arg === 1) this.roamFacing = data.arg;
+      return;
+    }
+    if (cmd === 'roamJump') {
+      const payload = (typeof data.arg === 'object' && data.arg !== null ? data.arg : { phase: data.arg }) as {
+        phase?: JumpPhase | 'land';
+        duration?: number;
+        flip?: boolean;
+      };
+      const phase = payload.phase;
+      if (
+        phase === 'anticipation' ||
+        phase === 'rise' ||
+        phase === 'apex' ||
+        phase === 'fall' ||
+        phase === 'land' ||
+        phase === 'idle'
+      ) {
+        this.wake(true);
+        this.flipDirection = -1;
+        this.jumpPhysics.setExternalPhase(phase, payload.duration ?? 0.24, Boolean(payload.flip));
+        if (phase === 'anticipation') {
+          this.startAction('jump', 1.4);
+          this.softBody.addSquashVelocity(-5.2);
+        } else if (phase === 'rise') {
+          this.startAction('jump', 1.2);
+          this.softBody.addSquashVelocity(7.4);
+          this.swayVel.y -= 9.5;
+          this.sound.playTakeoff();
+          if (payload.flip) this.sound.playWhoosh();
+        } else if (phase === 'land') {
+          this.softBody.addSquashVelocity(-8.2);
+          this.swayVel.y -= 13.5;
+          this.spawnLandingPuffs(this.pos, 7.2);
+          this.sound.playLandThump(1.0);
+        } else if (phase === 'idle' && this.act === 'jump') {
+          this.startAction('idle', 0);
+        }
+      }
       return;
     }
     if (cmd === 'roamRun') {
@@ -2148,17 +2251,7 @@ export class MossyEngine {
     this.need('love', -dt / 600);
     this.need('energy', sleeping ? dt / 36 : -dt / 520);
 
-    // Jump windup release
-    if (this.windup && this.simTime >= this.windup.at) {
-      this.vel.y = this.windup.vy;
-      if (this.windup.flip) {
-        this.flipActive = true;
-        this.pos.y = Math.max(this.pos.y, 0.03);
-      }
-      this.softBody.addSquashVelocity(4.2);
-      this.sound.playBoing();
-      this.windup = null;
-    }
+    // Jump anticipation release & ballistic stepping happen right below with pos/vel integration
 
     // Long press cuddle transition
     if (this.press && this.press.mode === 'touch' && this.simTime - this.press.startTime > 0.45) {
@@ -2321,7 +2414,12 @@ export class MossyEngine {
         }
       }
 
-      this.vel.y -= 18.5 * dt;
+      const jRes = this.jumpPhysics.step({
+        dt,
+        posY: this.pos.y,
+        velY: this.vel.y,
+        carrying: false,
+      });
       if (this.isWidget && !this.settings.autoBehavior) {
         this.pos.x = clamp(this.pos.x + this.vel.x * dt, -0.10, 0.10);
         this.pos.z = clamp(this.pos.z + this.vel.z * dt, -0.15, 0.15);
@@ -2329,25 +2427,41 @@ export class MossyEngine {
         this.pos.x = clamp(this.pos.x + this.vel.x * dt, -this.cameraRig.walkLimitX - 0.5, this.cameraRig.walkLimitX + 0.5);
         this.pos.z = clamp(this.pos.z + this.vel.z * dt, -1.8, 1.8);
       }
-      this.pos.y += this.vel.y * dt;
+      this.pos.y = jRes.posY;
+      this.vel.y = jRes.velY;
 
-      if (this.pos.y <= 0) {
-        this.pos.y = 0;
-        const impact = -this.vel.y;
-        if (impact > 1.4) {
-          this.softBody.addSquashVelocity(-impact * 0.62);
-          this.sound.playFootstep(clamp(impact / 5, 0.4, 1.4));
-        }
-        this.vel.y = impact > 3.2 ? impact * 0.30 : 0;
+      if (jRes.launched) {
+        this.softBody.addSquashVelocity(7.8);
+        this.swayVel.y -= 10.5;
+        this.sound.playTakeoff();
+        if (this.jumpPhysics.flipActive) this.sound.playWhoosh();
+      }
+      if (jRes.landed) {
         const drag = Math.pow(0.015, dt);
         this.vel.x *= drag;
         this.vel.z *= drag;
-        if (this.flipActive) {
-          this.confettiFx.emitBurst(this.pos, 32, 0.72);
+        // Snap both feet cleanly flat onto the floor on touchdown so neither hovers during impact squash
+        const landAnkleY = MOSSY_METRICS.FLOOR_Y + MOSSY_METRICS.ANKLE_HEIGHT;
+        for (const f of this.feet) {
+          f.step = null;
+          f.pos.y = landAnkleY;
+          f.vel.set(0, 0, 0);
+        }
+        if (jRes.impactSpeed > 1.2) {
+          this.softBody.addSquashVelocity(-clamp(jRes.impactSpeed * 1.05, 2.2, 10.5));
+          this.swayVel.y -= clamp(jRes.impactSpeed * 1.65, 3.0, 15.0);
+          this.spawnLandingPuffs(this.pos, jRes.impactSpeed);
+          this.sound.playLandThump(clamp(jRes.impactSpeed / 6.5, 0.4, 1.45));
+        }
+        if (jRes.flipCompleted) {
+          this.confettiFx.emitBurst(this.pos, 34, 0.78);
           this.sound.playPartyPop();
         }
-        this.flipActive = false;
       }
+    }
+
+    if (carrying) {
+      this.jumpPhysics.step({ dt, posY: this.pos.y, velY: this.vel.y, carrying: true });
     }
 
     if (this.act === 'angry') wantFace = camFace + Math.PI * 0.85;
@@ -2370,7 +2484,10 @@ export class MossyEngine {
       holding: this.press?.mode === 'hold',
       carrying: Boolean(carrying),
       talking: this.simTime < this.talkUntil,
-      windup: this.windup !== null,
+      windup: this.jumpPhysics.isAnticipating,
+      jumpPhase: this.jumpPhysics.activePhase,
+      jumpProgress: this.jumpPhysics.phaseProgress,
+      verticalVel: this.vel.y,
       needs: this.needs,
       dt,
     });
@@ -2510,7 +2627,7 @@ export class MossyEngine {
     this.weightShift += (shiftTarget - this.weightShift) * Math.min(1, dt * 12);
     this.leanPitch += (pose.leanX - this.leanPitch) * Math.min(1, dt * 6);
 
-    const sq = clamp(this.softBody.squash.value, -0.14, 0.22);
+    const sq = clamp(this.softBody.squash.value, -0.17, 0.24);
     this.pet.position.set(
       this.pos.x + Math.cos(this.faceYaw) * this.weightShift,
       this.pos.y + pose.bopY * 0.45 + stepLift - this.crouch,
@@ -2518,12 +2635,11 @@ export class MossyEngine {
     );
     this.pet.rotation.set(this.leanPitch, this.faceYaw + pose.twistY, this.softBody.tiltZ.value + this.weightShift * 0.45, 'YXZ');
 
-    this.rig.scale.set(1 - sq * 0.40, 1 + sq, 1 - sq * 0.40);
+    this.rig.scale.set(1 - sq * 0.42, 1 + sq, 1 - sq * 0.42);
     // Keep torso anchored cleanly above hips on landing compression (prevents legs collapsing inside belly!)
     this.rig.position.y = sq * 0.36;
-    const flipping = this.flipActive && this.pos.y > 0.02;
-    const launchV = 7.35;
-    const flipAngle = flipping ? clamp(1 - (this.vel.y + launchV) / (launchV * 2), 0, 1) * Math.PI * 2 * this.flipDirection : 0;
+    const flipping = this.jumpPhysics.flipActive && (this.pos.y > 0.02 || this.jumpPhysics.activePhase === 'rise' || this.jumpPhysics.activePhase === 'apex' || this.jumpPhysics.activePhase === 'fall');
+    const flipAngle = flipping ? this.jumpPhysics.flipAngle(this.flipDirection) : 0;
     this.rig.rotation.set(pose.headNod * 0.55 - this.gazeY * 0.08 + flipAngle, this.gazeX * 0.16, pose.headTiltZ);
 
     // Subtle secondary wobble on crown hair tuft
@@ -2648,6 +2764,27 @@ export class MossyEngine {
       if (fadeT > 0) c.mesh.scale.multiplyScalar(Math.max(0.01, 1 - fadeT * 0.25));
     }
 
+    // Step soft feathery floor dust puff sprites radiating outward on landing impact
+    for (const p of this.landingPuffs) {
+      if (!p.active) continue;
+      p.life += dt;
+      if (p.life >= p.maxLife) {
+        p.active = false;
+        p.sprite.visible = false;
+        continue;
+      }
+      const u = p.life / p.maxLife;
+      const dampXZ = Math.pow(0.08, dt);
+      p.vel.x *= dampXZ;
+      p.vel.z *= dampXZ;
+      p.vel.y = Math.max(-0.15, p.vel.y - 2.4 * dt);
+      p.sprite.position.addScaledVector(p.vel, dt);
+      p.sprite.position.y = Math.max(MOSSY_METRICS.FLOOR_Y + 0.1, p.sprite.position.y);
+      const grow = 0.48 + u * 0.72;
+      p.sprite.scale.set(grow * 1.4, grow * 0.75, 1);
+      p.sprite.material.opacity = 0.56 * (1 - u) * (1 - u);
+    }
+
     // Grounded legs + alternating IK stepping
     const fw = new THREE.Vector3(Math.sin(this.faceYaw), 0, Math.cos(this.faceYaw));
     const mvx = (this.pos.x - this.prevPos.x) / dt;
@@ -2674,12 +2811,14 @@ export class MossyEngine {
       );
 
       if (flipping) {
-        // Flip legs, knees, and toes together with the rotating rig so they never hang underneath upside-down!
+        // Flip legs, knees, and toes together with the rotating rig (tight athletic ball-tuck at apex!)
         f.step = null;
+        const flipT = this.jumpPhysics.phaseProgress;
+        const tuck = Math.sin(Math.PI * flipT);
         const flipFootLocal = new THREE.Vector3(
           (MOSSY_METRICS.HIP_X + 0.06) * f.side,
-          MOSSY_METRICS.HIP_Y - 0.62,
-          MOSSY_METRICS.HIP_Z + 0.16,
+          MOSSY_METRICS.HIP_Y - (0.64 - tuck * 0.14),
+          MOSSY_METRICS.HIP_Z + 0.16 + tuck * 0.18,
         );
         const goal = this.rig.localToWorld(flipFootLocal);
         goal.y = Math.max(ankleY, goal.y);
@@ -2690,18 +2829,37 @@ export class MossyEngine {
         f.vel.set(0, 0, 0);
         f.yaw = this.faceYaw;
       } else if (airborne) {
+        // Phase-aware airborne leg kinematics: push-off extension -> joyful apex tuck -> pre-land reach
         f.step = null;
+        const jp = this.jumpPhysics.activePhase;
+        const asym = idx === 0 ? 1 : -1;
+        let dropY = -0.76;
+        let fwdZ = 0.06;
+        let sideOut = 0.10;
+        if (jp === 'rise') {
+          dropY = -0.84;
+          fwdZ = -0.10;
+          sideOut = 0.06;
+        } else if (jp === 'apex') {
+          dropY = -0.56 + asym * 0.04;
+          fwdZ = 0.24 + asym * 0.04;
+          sideOut = 0.16;
+        } else if (jp === 'fall') {
+          dropY = -0.82;
+          fwdZ = 0.14;
+          sideOut = 0.12;
+        }
         const goal = hipWorld.clone().add(
           new THREE.Vector3(
-            Math.cos(this.faceYaw) * 0.08 * f.side + Math.sin(this.simTime * 9 + idx * 3) * 0.05,
-            -0.72,
-            -Math.sin(this.faceYaw) * 0.08 * f.side + Math.cos(this.simTime * 8 + idx * 3) * 0.07,
+            Math.cos(this.faceYaw) * sideOut * f.side + fw.x * fwdZ + Math.sin(this.simTime * 9 + idx * 3) * (carrying ? 0.06 : 0.02),
+            dropY,
+            -Math.sin(this.faceYaw) * sideOut * f.side + fw.z * fwdZ + Math.cos(this.simTime * 8 + idx * 3) * (carrying ? 0.07 : 0.02),
           ),
         );
-        f.vel.addScaledVector(goal.sub(f.pos), 185 * dt).multiplyScalar(Math.exp(-10 * dt));
+        f.vel.addScaledVector(goal.sub(f.pos), 210 * dt).multiplyScalar(Math.exp(-11 * dt));
         f.pos.addScaledVector(f.vel, dt);
         // HARD CLAMP airborne feet strictly BELOW hips and radially outside torso centerline (legs NEVER enter body!)
-        f.pos.y = Math.min(f.pos.y, hipWorld.y - 0.56);
+        f.pos.y = Math.min(f.pos.y, hipWorld.y - 0.50);
         f.pos.y = Math.max(ankleY, f.pos.y);
         const relX = f.pos.x - this.pos.x;
         const relZ = f.pos.z - this.pos.z;
@@ -2777,13 +2935,21 @@ export class MossyEngine {
       f.foot.position.copy(ikRes.end);
       if (flipping) {
         this.rig.getWorldQuaternion(this.tmpQuatA);
-        this.tmpQuatB.setFromEuler(this.tmpEuler.set(0.32, f.side * 0.12, 0, 'YXZ'));
+        this.tmpQuatB.setFromEuler(this.tmpEuler.set(0.42, f.side * 0.12, 0, 'YXZ'));
         f.foot.quaternion.copy(this.tmpQuatA).multiply(this.tmpQuatB);
       } else {
-        f.foot.rotation.set(airborne ? 0.42 : f.step ? Math.sin(f.step.t * Math.PI * 2) * 0.28 : 0, f.yaw + f.side * 0.12, 0, 'YXZ');
+        const jp = this.jumpPhysics.activePhase;
+        const airPitch = jp === 'rise' ? 0.62 : jp === 'apex' ? 0.34 : jp === 'fall' ? -0.14 : 0.42;
+        f.foot.rotation.set(
+          airborne ? airPitch : f.step ? Math.sin(f.step.t * Math.PI * 2) * 0.28 : 0,
+          f.yaw + f.side * 0.12,
+          0,
+          'YXZ',
+        );
       }
       f.shadow.position.set(ikRes.end.x, MOSSY_METRICS.FLOOR_Y + 0.005, ikRes.end.z);
-      f.shadow.scale.setScalar(clamp(1 - (ikRes.end.y - ankleY) * 0.55, 0.2, 1));
+      const liftH = Math.max(0, ikRes.end.y - ankleY);
+      f.shadow.scale.setScalar(clamp(1.0 + liftH * 0.18, 0.9, 1.55) * clamp(1 - liftH * 0.28, 0.38, 1));
 
       legCapsules.push({
         name: `leg_${idx}`,
@@ -3006,6 +3172,10 @@ export class MossyEngine {
     this.cryFx.dispose();
     this.bubbleFx.dispose();
     this.confettiFx.dispose();
+    for (const p of this.landingPuffs) {
+      p.sprite.material.dispose();
+    }
+    this.landingPuffTex?.dispose();
     this.wardrobe.dispose();
     this.studio.dispose();
     this.skinPbr.dispose();

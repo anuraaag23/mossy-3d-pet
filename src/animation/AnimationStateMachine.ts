@@ -1,4 +1,5 @@
 import type { NeedsState, PetAction } from '../core/types';
+import type { JumpPhase } from '../physics/JumpPhysics';
 import { clamp, damp, rand } from '../core/math';
 
 export interface PoseOutput {
@@ -45,6 +46,9 @@ export interface EvalPoseContext {
   carrying: boolean;
   talking: boolean;
   windup: boolean;
+  jumpPhase?: JumpPhase;
+  jumpProgress?: number;
+  verticalVel?: number;
   needs: NeedsState;
   dt: number;
 }
@@ -501,6 +505,14 @@ export class AnimationStateMachine {
         target.browAngle = 0.06;
         break;
       }
+      case 'jump': {
+        // Fine-grained jump pose is driven by jumpPhase below; keep baseline joyful expression here
+        target.mouthOpen = 0.78;
+        target.mouthSmile = 1.0;
+        target.browLift = 0.28;
+        target.pupilScale = 1.12;
+        break;
+      }
       default:
         break;
     }
@@ -513,7 +525,11 @@ export class AnimationStateMachine {
       target.leanZ = Math.sin(T * 2.5) * 0.08;
     }
 
-    if (ctx.carrying || ctx.airborne) {
+    const jumpPhase = ctx.jumpPhase ?? (ctx.windup ? 'anticipation' : 'idle');
+    const jp = clamp(ctx.jumpProgress ?? 0, 0, 1);
+
+    if (ctx.carrying) {
+      // Picked up by pointer: startled waving arms & surprised O-mouth
       target.handTargetL = [-1.42, 0.22 + Math.sin(T * 15) * 0.28, 0.35];
       target.handTargetR = [1.42, 0.22 + Math.sin(T * 15 + Math.PI) * 0.28, 0.35];
       target.handCurlL = 0;
@@ -523,12 +539,89 @@ export class AnimationStateMachine {
       target.browLift = 0.36;
       target.lidUpper = -0.12;
       target.pupilScale = 1.1;
-    }
-
-    if (ctx.windup) {
-      target.crouch = 0.22;
-      target.handTargetL = [-1.22, -0.92, 0.16];
-      target.handTargetR = [1.22, -0.92, 0.16];
+    } else if (jumpPhase === 'anticipation') {
+      // Deep coiled spring crouch before launch: knees bent wide, chest leaned forward, arms pulled back
+      const coil = jp * jp;
+      target.crouch = 0.14 + 0.16 * coil;
+      target.leanX = 0.14 + 0.14 * coil;
+      target.headNod = -0.10 * coil;
+      target.footSpreadExtra = 0.14;
+      target.handTargetL = [-1.24, -0.88 - coil * 0.14, -0.18 - coil * 0.16];
+      target.handTargetR = [1.24, -0.88 - coil * 0.14, -0.18 - coil * 0.16];
+      target.handCurlL = 0.72;
+      target.handCurlR = 0.72;
+      target.browLift = -0.06;
+      target.browAngle = 0.14;
+      target.mouthOpen = 0.42;
+      target.mouthSmile = 0.92;
+      target.lidUpper = 0.14;
+    } else if (jumpPhase === 'rise') {
+      // Explosive upward drive: arms pump skyward in joyful V, head tracks upward
+      target.crouch = 0;
+      target.leanX = -0.10;
+      target.headNod = -0.16;
+      target.handTargetL = [-1.28, 0.64 + Math.sin(T * 8) * 0.06, 0.40];
+      target.handTargetR = [1.28, 0.64 + Math.sin(T * 8) * 0.06, 0.40];
+      target.handCurlL = 0.10;
+      target.handCurlR = 0.10;
+      target.mouthOpen = 0.84;
+      target.mouthSmile = 1.0;
+      target.mouthRound = 0;
+      target.browLift = 0.34;
+      target.lidUpper = -0.06;
+      target.pupilScale = 1.14;
+    } else if (jumpPhase === 'apex') {
+      // Weightless hang-time joy: arms spread wide, cheerful open grin
+      target.leanX = 0.02;
+      target.headTiltZ = 0.08;
+      target.handTargetL = [-1.48, 0.38 + Math.sin(T * 7) * 0.08, 0.24];
+      target.handTargetR = [1.48, 0.38 - Math.sin(T * 7) * 0.08, 0.24];
+      target.handCurlL = 0.0;
+      target.handCurlR = 0.0;
+      target.mouthOpen = 0.88;
+      target.mouthSmile = 1.0;
+      target.mouthRound = 0;
+      target.browLift = 0.38;
+      target.lidLower = 0.26;
+      target.pupilScale = 1.18;
+    } else if (jumpPhase === 'fall') {
+      // Descending air drag pulls arms upward; chest leans slightly forward spotting the landing
+      const fallFlutter = clamp(Math.abs(ctx.verticalVel ?? 3) * 0.025, 0.04, 0.16);
+      target.leanX = 0.14;
+      target.headNod = 0.14;
+      target.handTargetL = [-1.34, 0.56 + Math.sin(T * 14) * fallFlutter, 0.18];
+      target.handTargetR = [1.34, 0.56 - Math.sin(T * 14) * fallFlutter, 0.18];
+      target.handCurlL = 0.0;
+      target.handCurlR = 0.0;
+      target.mouthOpen = 0.72;
+      target.mouthSmile = 0.94;
+      target.browLift = 0.30;
+      target.lidUpper = 0.06;
+      target.pupilScale = 1.08;
+    } else if (jumpPhase === 'recover') {
+      // Plush impact absorption: knee-bend dip & arms fling out for balance, decaying smoothly upright
+      const impactEnv = Math.sin(Math.PI * Math.min(1, jp * 1.18)) * (1 - jp * 0.35);
+      target.crouch = 0.28 * impactEnv;
+      target.leanX = 0.22 * impactEnv;
+      target.headNod = 0.12 * impactEnv;
+      target.footSpreadExtra = 0.16 * impactEnv;
+      target.handTargetL = [-1.38, -0.58 - impactEnv * 0.22, 0.42];
+      target.handTargetR = [1.38, -0.58 - impactEnv * 0.22, 0.42];
+      target.handCurlL = 0.35;
+      target.handCurlR = 0.35;
+      target.lidLower = 0.32 * impactEnv;
+      target.lidUpper = 0.22 * impactEnv;
+      target.mouthOpen = 0.54 + (1 - impactEnv) * 0.18;
+      target.mouthSmile = 1.0;
+    } else if (ctx.airborne) {
+      // Fallback for high drops from mouse release without jumpPhysics phase
+      target.handTargetL = [-1.38, 0.46 + Math.sin(T * 13) * 0.16, 0.24];
+      target.handTargetR = [1.38, 0.46 - Math.sin(T * 13) * 0.16, 0.24];
+      target.handCurlL = 0;
+      target.handCurlR = 0;
+      target.mouthOpen = 0.80;
+      target.mouthSmile = 0.96;
+      target.browLift = 0.30;
     }
 
     if (ctx.talking && a !== 'sleep') {

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { CollisionWorld, MOSSY_METRICS } from '../src/physics/CollisionWorld';
 import { SoftBodySim } from '../src/physics/SoftBody';
+import { JumpPhysics } from '../src/physics/JumpPhysics';
 import { ClothPatch } from '../src/physics/ClothSim';
 import { solveTwoBoneIK } from '../src/physics/TwoBoneIK';
 import { ToyPhysics } from '../src/physics/ToyPhysics';
@@ -214,6 +215,93 @@ describe('ToyPhysics', () => {
     expect(bodyRes.hitPet).toBe(true);
     expect(toy.ball.position.x).toBeGreaterThanOrEqual(1.32);
     expect(toy.ball.velocity.x).toBeGreaterThan(0);
+  });
+});
+
+describe('JumpPhysics', () => {
+  it('coils in anticipation, uses asymmetric apex hang-time, completes 360° flips, and lands cleanly without fake bounce', () => {
+    const jp = new JumpPhysics();
+    expect(jp.gravityForVel(0)).toBeLessThan(jp.gravityForVel(5));
+    expect(jp.gravityForVel(0)).toBeLessThan(jp.gravityForVel(-5));
+    expect(jp.gravityForVel(-5)).toBeGreaterThan(jp.gravityForVel(5));
+
+    expect(jp.requestJump(6.45, true, 0)).toBe(true);
+    let posY = 0;
+    let velY = 0;
+    let sawAnticipation = false;
+    let sawLaunch = false;
+    let sawApex = false;
+    let sawFall = false;
+    let peakFlip = 0;
+    let landedRes: ReturnType<JumpPhysics['step']> | null = null;
+
+    for (let i = 0; i < 120; i++) {
+      const r = jp.step({ dt: 1 / 60, posY, velY, carrying: false });
+      posY = r.posY;
+      velY = r.velY;
+      if (r.phase === 'anticipation') sawAnticipation = true;
+      if (r.launched) sawLaunch = true;
+      if (r.phase === 'apex') sawApex = true;
+      if (r.phase === 'fall') sawFall = true;
+      if (r.flipping) peakFlip = Math.max(peakFlip, Math.abs(jp.flipAngle(-1)));
+      if (r.landed) {
+        landedRes = r;
+        break;
+      }
+    }
+
+    expect(sawAnticipation).toBe(true);
+    expect(sawLaunch).toBe(true);
+    expect(sawApex).toBe(true);
+    expect(sawFall).toBe(true);
+    expect(peakFlip).toBeGreaterThan(Math.PI * 1.85);
+    expect(landedRes).not.toBeNull();
+    expect(landedRes!.flipCompleted).toBe(true);
+    expect(landedRes!.velY).toBe(0);
+    expect(landedRes!.phase).toBe('recover');
+
+    for (let i = 0; i < 40; i++) {
+      jp.step({ dt: 1 / 60, posY: 0, velY: 0, carrying: false });
+    }
+    expect(jp.phase).toBe('idle');
+  });
+
+  it('produces distinct crouch, skyward rise, joyful apex, and landing recovery poses', () => {
+    const sm = new AnimationStateMachine();
+    const needs = defaultNeeds();
+    const run = (jumpPhase: 'anticipation' | 'rise' | 'apex' | 'fall' | 'recover', carrying = false) => {
+      let pose = sm.evaluate({
+        action: 'jump', time: 1, elapsed: 0.2, duration: 1.2,
+        walking: false, running: false, airborne: jumpPhase === 'rise' || jumpPhase === 'apex' || jumpPhase === 'fall' || carrying,
+        holding: false, carrying, talking: false, windup: jumpPhase === 'anticipation',
+        jumpPhase, jumpProgress: 0.55, verticalVel: jumpPhase === 'fall' ? -5 : 4, needs, dt: 0.05,
+      });
+      for (let i = 0; i < 20; i++) {
+        pose = sm.evaluate({
+          action: 'jump', time: 1 + i * 0.05, elapsed: 0.2 + i * 0.05, duration: 1.2,
+          walking: false, running: false, airborne: jumpPhase === 'rise' || jumpPhase === 'apex' || jumpPhase === 'fall' || carrying,
+          holding: false, carrying, talking: false, windup: jumpPhase === 'anticipation',
+          jumpPhase, jumpProgress: 0.55, verticalVel: jumpPhase === 'fall' ? -5 : 4, needs, dt: 0.05,
+        });
+      }
+      return {
+        ...pose,
+        handTargetL: [...pose.handTargetL] as [number, number, number],
+        handTargetR: [...pose.handTargetR] as [number, number, number],
+      };
+    };
+
+    const anti = run('anticipation');
+    const rise = run('rise');
+    const apex = run('apex');
+    const recover = run('recover');
+    const carried = run('rise', true);
+
+    expect(anti.crouch).toBeGreaterThan(0.15);
+    expect(rise.handTargetL[1]).toBeGreaterThan(0.45);
+    expect(apex.mouthRound).toBeLessThan(0.1);
+    expect(recover.crouch).toBeGreaterThan(0.15);
+    expect(carried.mouthRound).toBeGreaterThan(0.5);
   });
 });
 

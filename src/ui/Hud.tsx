@@ -36,7 +36,7 @@ export const Hud: React.FC<HudProps> = ({
     : Math.max(150, Math.min(window.innerWidth - 260, hud.speechScreenX));
   const clampedY = hud.isWidget
     ? Math.max(48, Math.min(window.innerHeight - 28, hud.speechScreenY))
-    : Math.max(118, Math.min(window.innerHeight - 140, hud.speechScreenY));
+    : Math.max(76, Math.min(window.innerHeight - 140, hud.speechScreenY));
 
   return (
     <>
