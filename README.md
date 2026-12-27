@@ -24,7 +24,7 @@
 
 ![Mossy 60 FPS Launch Ad Preview](./docs/media/mossy_demo.gif)
 
-[Watch full 1280×720 60 FPS MP4 launch ad (Wave → Seamless 8-Color Morph → Bubbles → Confetti Party → Backflip → Cry)](./docs/media/mossy_demo.mp4)
+[Watch / Download full 1280×720 60 FPS MP4 launch ad (`4.35 MB`: Wave → Seamless 8-Color Morph → Bubbles → Confetti Party → Backflip → Cry)](https://github.com/anuraaag23/mossy-3d-pet/releases/download/v1.0.0/mossy_demo.mp4)
 
 ### 8 Fur Color Variants (Seamless Real-Time GPU Morphing)
 
