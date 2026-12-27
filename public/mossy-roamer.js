@@ -847,22 +847,76 @@
   };
 
   /**
-   * Jump up to grab a small text line / card edge -> HANG dangling & swinging ->
-   * CLIMB hand-over-hand onto top -> optionally chain to next ledge!
+   * Physically grounded climb: if target is far away (> 200px), walks/hops card-by-card
+   * closer FIRST (zero cross-screen teleporting!), then executes a distance-scaled arc grab,
+   * hangs dangling & swinging, climbs hand-over-hand, and turns back around to smile!
    */
-  const grabAndClimb = (target, nextTarget, ratioX = 0.5) => {
+  const grabAndClimb = (target, nextTarget, ratioX = 0.5, _hopsLeft = 3) => {
     const el = typeof target === 'string' ? document.querySelector(target) : target;
     if (!el || destroyed || mode === 'drag') return;
-    stopMotion();
-    if (hideState) clearHideClip();
-    if (camouflaged) reveal();
-
     const r = el.getBoundingClientRect();
     const grabX = clamp(r.left + r.width * ratioX - FRAME_W / 2, -((FRAME_W - SIZE) / 2) + 4, window.innerWidth - FRAME_W + ((FRAME_W - SIZE) / 2) - 4);
     const hangY = clamp(r.top - FRAME_H + FOOT_OFFSET + Math.round(SIZE * 0.34), -FRAME_H * 0.3, window.innerHeight - FRAME_H + FOOT_OFFSET - 4);
     const topY = r.top - FRAME_H + FOOT_OFFSET;
     const startX = curX;
     const startY = curY;
+    const jumpDist = Math.hypot(grabX - startX, hangY - startY);
+
+    // If the target text/card is far away, walk/hop closer card-by-card FIRST — NEVER teleport straight there!
+    if (_hopsLeft > 0 && jumpDist > 210) {
+      const parentCard = el.closest('.card, .photo-card, .carousel, .slide.active, header');
+      if (parentCard && parentCard !== currentPerch && !parentCard.contains(currentPerch)) {
+        const queue = planRoute(currentPerch, parentCard);
+        const hopTarget = queue.length > 1 ? queue[0] : parentCard;
+        const hopDist = Math.hypot(
+          hopTarget.getBoundingClientRect().left + hopTarget.getBoundingClientRect().width * 0.5 - (curX + FRAME_W / 2),
+          hopTarget.getBoundingClientRect().top - (curY + FRAME_H - FOOT_OFFSET),
+        );
+        const hr = hopTarget.getBoundingClientRect();
+        if (hopTarget !== el && hopDist < jumpDist + 40) {
+          // 1. Walk to the departure edge of the current card facing the next card
+          const myCxNow = curX + FRAME_W / 2;
+          if (currentPerch && currentPerch !== hopTarget) {
+            const cr = currentPerch.getBoundingClientRect();
+            const fromEdge = hr.left + hr.width * 0.5 >= myCxNow ? 0.88 : 0.12;
+            const distFromEdge = Math.abs(cr.left + cr.width * fromEdge - FRAME_W / 2 - curX);
+            if (Math.abs(cr.top - (curY + FRAME_H - FOOT_OFFSET)) < 32 && distFromEdge > 36) {
+              walkAlongSurface(currentPerch, fromEdge, WALK_EDGE_SPEED, () => {
+                if (!destroyed && mode === 'idle') grabAndClimb(el, nextTarget, ratioX, _hopsLeft);
+              });
+              return;
+            }
+          }
+          // 2. Short ballistic bunny-hop straight onto the CLOSEST edge of the next card!
+          stopMotion();
+          if (hideState) clearHideClip();
+          if (camouflaged) reveal();
+          const nearRatio = hr.left + hr.width * 0.5 < myCxNow ? 0.84 : 0.16;
+          launchJumpTo(hopTarget, nearRatio, undefined, '', () => {
+            if (destroyed || mode !== 'idle') return;
+            window.setTimeout(() => {
+              if (!destroyed && mode === 'idle') grabAndClimb(el, nextTarget, ratioX, _hopsLeft - 1);
+            }, 160);
+          });
+          return;
+        }
+      }
+      // Same row / floor: walk horizontally toward the target before hopping up to grab!
+      if (currentPerch && Math.abs(grabX - startX) > 150) {
+        const cr = currentPerch.getBoundingClientRect();
+        const edgeRatio = grabX >= startX ? 0.88 : 0.12;
+        if (Math.abs(cr.left + cr.width * edgeRatio - FRAME_W / 2 - startX) > 28) {
+          walkAlongSurface(currentPerch, edgeRatio, WALK_EDGE_SPEED, () => {
+            if (!destroyed && mode === 'idle') grabAndClimb(el, nextTarget, ratioX, _hopsLeft - 1);
+          });
+          return;
+        }
+      }
+    }
+
+    stopMotion();
+    if (hideState) clearHideClip();
+    if (camouflaged) reveal();
 
     mode = 'hang';
     currentPerch = el;
@@ -872,7 +926,9 @@
     if (Math.random() < 0.35) send('say', 'Up I go!', 1.3);
 
     const t0 = performance.now();
-    const JUMP_DUR = 0.30;
+    // Distance-scaled ballistic jump duration & arc (ZERO fixed 0.30s teleport!)
+    const JUMP_DUR = clamp(jumpDist / 310, 0.34, 0.86);
+    const JUMP_ARC = clamp(24 + jumpDist * 0.14, 24, 92);
     const HANG_DUR = 0.62;
     const CLIMB_DUR = Math.max(0.72, Math.abs(hangY - topY) / 70);
     const TURN_FACE_DUR = 0.68;
@@ -903,7 +959,7 @@
 
       if (elapsed < JUMP_DUR) {
         const u = elapsed / JUMP_DUR;
-        const arc = Math.sin(u * Math.PI) * 26;
+        const arc = Math.sin(u * Math.PI) * JUMP_ARC;
         applyPos(startX + (grabX - startX) * u, startY + (hangY - startY) * u - arc, true);
         scheduleStep();
         return;
@@ -1181,8 +1237,8 @@
       return;
     }
 
-    // Tall upward climb onto a higher card or text line -> TURN AROUND, GRAB, HANG, CLIMB!
-    if (dy < -95 && stepAction !== 'backflip') {
+    // Tall upward climb onto a nearby higher card or text line -> TURN AROUND, GRAB, HANG, CLIMB!
+    if (dy < -95 && Math.abs(dest.x - curX) <= 210 && stepAction !== 'backflip') {
       grabAndClimb(nextEl, isFinal ? null : el, targetRatioX);
       return;
     }
@@ -1481,12 +1537,17 @@
       }
     }
 
-    // Playful autonomous mix: natural stroll, grab/climb small text, tilted corner peek, chameleon hide, or card-by-card hop!
+    // Playful autonomous mix: natural stroll, nearby grab/climb, tilted corner peek, chameleon hide, or card-by-card hop!
+    const myCxAuto = curX + FRAME_W / 2;
+    const myCyAuto = curY + FRAME_H - FOOT_OFFSET;
     const textTargets = Array.from(document.querySelectorAll('p, [data-mossy-grab]')).filter((el) => {
       const r = el.getBoundingClientRect();
-      return r.top > 120 && r.top < window.innerHeight - 80 && r.width > 80;
+      if (r.top <= 120 || r.top >= window.innerHeight - 80 || r.width <= 80) return false;
+      const d = Math.hypot(r.left + r.width * 0.5 - myCxAuto, r.top - myCyAuto);
+      // ONLY grab text on the current card or an adjacent neighboring ledge (never teleport across the screen!)
+      return d <= 230;
     });
-    if (textTargets.length > 0 && Math.random() < 0.20) {
+    if (textTargets.length > 0 && Math.random() < 0.22) {
       const tx = textTargets[Math.floor(Math.random() * textTargets.length)];
       grabAndClimb(tx, currentPerch && currentPerch !== tx ? currentPerch : null, 0.5);
       return;
