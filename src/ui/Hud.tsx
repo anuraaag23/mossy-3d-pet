@@ -30,8 +30,12 @@ export const Hud: React.FC<HudProps> = ({
     { label: 'Love', value: hud.needs.love, color: hud.needs.love < 0.35 ? '#f472b6' : '#fb7185' },
   ];
 
-  const clampedX = Math.max(150, Math.min(window.innerWidth - 260, hud.speechScreenX));
-  const clampedY = Math.max(118, Math.min(window.innerHeight - 140, hud.speechScreenY));
+  const clampedX = hud.isWidget
+    ? Math.max(72, Math.min(window.innerWidth - 72, hud.speechScreenX))
+    : Math.max(150, Math.min(window.innerWidth - 260, hud.speechScreenX));
+  const clampedY = hud.isWidget
+    ? Math.max(48, Math.min(window.innerHeight - 28, hud.speechScreenY))
+    : Math.max(118, Math.min(window.innerHeight - 140, hud.speechScreenY));
 
   return (
     <>

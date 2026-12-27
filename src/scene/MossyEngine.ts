@@ -27,6 +27,7 @@ import {
   saveOutfit,
   saveSkinTone,
 } from '../core/storage';
+import { parseEmbedConfig } from '../core/embedConfig';
 import { CollisionWorld, MOSSY_METRICS, sculptedFaceZ, type CapsuleProxy } from '../physics/CollisionWorld';
 import { SoftBodySim } from '../physics/SoftBody';
 import { solveTwoBoneIK } from '../physics/TwoBoneIK';
@@ -236,6 +237,9 @@ export class MossyEngine {
   private resizeObserver: ResizeObserver;
   private disposed = false;
   private readonly isWidget: boolean;
+  private wardrobeLoaded = false;
+  private wardrobeLoading: Promise<void> | null = null;
+  private readonly initialGreetOverride: string | null | undefined;
 
   private readonly tmpVecA = new THREE.Vector3();
   private readonly tmpVecB = new THREE.Vector3();
@@ -251,14 +255,27 @@ export class MossyEngine {
       physics: { ...initialSettings.physics },
       rendering: { ...initialSettings.rendering },
     };
-    this.isWidget = window.location.hash === '#widget';
+    const embed = parseEmbedConfig(window.location.search, window.location.hash);
+    this.isWidget = embed.isWidget;
+    this.initialGreetOverride = embed.greet;
+    if (this.isWidget) {
+      document.documentElement.dataset['widget'] = 'true';
+    } else {
+      delete document.documentElement.dataset['widget'];
+    }
+    if (embed.quality) this.settings.quality = embed.quality;
+    if (embed.density !== undefined) this.settings.furDensityScale = embed.density;
+    if (embed.theme) this.settings.theme = embed.theme;
+    if (embed.autoBehavior !== undefined) this.settings.autoBehavior = embed.autoBehavior;
+    else if (this.isWidget) this.settings.autoBehavior = false;
 
     const loadedNeeds = loadNeeds();
     this.needs = loadedNeeds.needs;
     this.traits = loadTraits();
-    this.furColor = loadColor();
-    this.skinTone = loadSkinTone();
-    this.outfit = loadOutfit();
+    this.furColor = embed.color ?? loadColor();
+    this.skinTone = embed.skin ?? loadSkinTone();
+    this.outfit = embed.outfit ?? (this.isWidget ? 'none' : loadOutfit());
+    if (embed.spin) this.cameraRig.spin = true;
 
     const preset = QUALITY_PRESETS[this.settings.quality];
 
@@ -469,13 +486,21 @@ export class MossyEngine {
       e.preventDefault();
     });
 
-    // Welcome greeting
+    // Welcome greeting (skipped by default in #widget unless ?greet=... is supplied)
     const backMsg = this.ai.welcomeBackLine(loadedNeeds.hoursAway);
-    window.setTimeout(() => {
-      if (!this.disposed) {
-        this.say(backMsg ?? 'Hi! Tap, pet, or squeeze me — try dressing me up too!', 5.2);
-      }
-    }, 220);
+    const greetLine =
+      this.initialGreetOverride !== undefined
+        ? this.initialGreetOverride
+        : this.isWidget
+          ? null
+          : (backMsg ?? 'Hi! Tap, pet, or squeeze me — try dressing me up too!');
+    if (greetLine) {
+      window.setTimeout(() => {
+        if (!this.disposed) {
+          this.say(greetLine, 4.8);
+        }
+      }, 220);
+    }
 
     // Start frame loop
     this.lastFrameNow = performance.now();
@@ -551,8 +576,20 @@ export class MossyEngine {
       this.modelSource = 'procedural-fallback';
     }
 
-    // Load Blender-built modular wardrobe
-    await this.wardrobe.loadBlenderWardrobe('/models/wardrobe.glb');
+    // Lazy-load Blender wardrobe immediately for full app or dressed widgets; skip 616 KB for bare corner widgets!
+    if (!this.isWidget || this.outfit !== 'none') {
+      await this.ensureWardrobeLoaded();
+    }
+  }
+
+  private ensureWardrobeLoaded(): Promise<void> {
+    if (this.wardrobeLoaded) return Promise.resolve();
+    if (!this.wardrobeLoading) {
+      this.wardrobeLoading = this.wardrobe.loadBlenderWardrobe('/models/wardrobe.glb').then(() => {
+        this.wardrobeLoaded = true;
+      });
+    }
+    return this.wardrobeLoading;
   }
 
   private applyUndercoatVertexColors(geo: THREE.BufferGeometry): void {
@@ -1117,6 +1154,7 @@ export class MossyEngine {
       this.studio.setHdriIntensity(this.settings.rendering.hdriIntensity);
       this.syncReflectorConfig();
     } else {
+      this.renderer.setClearColor(0x000000, 0);
       this.studio.scene.background = null;
       this.studio.scene.fog = null;
       this.studio.floorShadowPlane.visible = false;
@@ -1286,6 +1324,9 @@ export class MossyEngine {
   public setOutfit(id: OutfitId): void {
     this.outfit = id;
     saveOutfit(id);
+    if (id !== 'none') {
+      void this.ensureWardrobeLoaded();
+    }
     this.applyOutfitFurMasks(id);
     this.wardrobe.setOutfit(id);
     this.softBody.addSquashVelocity(1.8);
@@ -2923,6 +2964,9 @@ export class MossyEngine {
 
   public dispose(): void {
     this.disposed = true;
+    if (this.isWidget) {
+      delete document.documentElement.dataset['widget'];
+    }
     cancelAnimationFrame(this.rafId);
     this.resizeObserver.disconnect();
     this.canvas.removeEventListener('pointerdown', this.handlePointerDown);

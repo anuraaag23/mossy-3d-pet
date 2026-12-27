@@ -8,6 +8,7 @@ import { ToyPhysics } from '../src/physics/ToyPhysics';
 import { CryParticleSystem } from '../src/scene/CryParticleSystem';
 import { BubbleParticleSystem } from '../src/scene/BubbleParticleSystem';
 import { ConfettiParticleSystem } from '../src/scene/ConfettiParticleSystem';
+import { parseEmbedConfig } from '../src/core/embedConfig';
 import { PersonalityAI, computeMoodLabel } from '../src/animation/PersonalityAI';
 import { AnimationStateMachine } from '../src/animation/AnimationStateMachine';
 import { applyOfflineDecay, defaultNeeds } from '../src/core/storage';
@@ -115,6 +116,33 @@ describe('BubbleParticleSystem & ConfettiParticleSystem', () => {
 
     bubbles.dispose();
     confetti.dispose();
+  });
+});
+
+describe('parseEmbedConfig', () => {
+  it('parses transparent #widget mode and URL customization options safely', () => {
+    const cfg = parseEmbedConfig(
+      '?color=sky&skin=Cream&outfit=hoodie&quality=eco&density=0.6&theme=dark&auto=0&spin=1&greet=Hello!',
+      '#widget',
+    );
+    expect(cfg).toEqual({
+      isWidget: true,
+      color: 'Sky',
+      skin: 'Cream',
+      outfit: 'hoodie',
+      quality: 'eco',
+      density: 0.6,
+      theme: 'dark',
+      autoBehavior: false,
+      spin: true,
+      greet: 'Hello!',
+    });
+
+    const clamped = parseEmbedConfig('?widget=1&color=invalid&density=9&greet=0', '');
+    expect(clamped.isWidget).toBe(true);
+    expect(clamped.color).toBeUndefined();
+    expect(clamped.density).toBe(1.25);
+    expect(clamped.greet).toBeNull();
   });
 });
 

@@ -81,6 +81,38 @@ Open the local URL printed by Vite (typically `http://localhost:5173`).
 | Orbit / Zoom | Drag background / scroll or pinch |
 | Chat commands | Bottom-right chat pill (`"dance"`, `"bubbles"`, `"party"`, `"backflip"`, `"sing"`, `"cry"`, `"cookie"`, `"sleep"`, `"boo"`) |
 
+## Embed on Your Website (`#widget` Mode)
+
+Host the built `dist/` folder (`2.65 MB`, or `~2.0 MB` bare widget since `wardrobe.glb` lazy-loads only when an outfit is used) on Vercel, Cloudflare Pages, Netlify, or GitHub Pages, then drop Mossy into any page with a **transparent iframe**:
+
+```html
+<iframe
+  id="mossy-widget"
+  src="https://your-site.com/mossy/?widget=1&color=Sky&quality=eco&density=0.7&greet=Hi!#widget"
+  style="position:fixed;right:16px;bottom:16px;width:240px;height:260px;border:0;background:transparent;z-index:9999;"
+  allow="autoplay"
+  allowtransparency="true"
+  title="Mossy"
+></iframe>
+```
+
+See [examples/embed.html](./examples/embed.html) for a complete working demo with live `postMessage` controls:
+
+![Transparent Widget Embed Demo](./docs/media/mossy_embed.png)
+
+| URL Parameter | Values | Effect |
+| :--- | :--- | :--- |
+| `#widget` / `widget=1` | flag | Transparent background, hides Dock/HUD/floor/reflections, lazy-loads wardrobe |
+| `color` | `Lime`, `Sky`, `Berry`, `Tangerine`, `Mint`, `Lavender`, `Gold`, `Coral` | Fur color |
+| `skin` | `Match`, `Lime`, `Peach`, `Mint`, `Cream`, `Sky`, `Lavender`, `Cocoa` | Independent skin/paw tone |
+| `outfit` | `none`, `scarf`, `tshirt`, `hoodie`, `partyhat`, `beanie`, `glasses`, `sneakers`, `winter` | Initial outfit |
+| `quality` | `eco`, `balanced`, `high`, `ultra` | Quality preset (`eco` recommended for small corner widgets) |
+| `density` | `0.45`–`1.25` | Fur strand density scale |
+| `greet` | text or `0`/`none` | Custom greeting bubble (`#widget` defaults to silent) |
+| `auto` | `0` / `1` | Toggle autonomous wandering |
+| `spin` | `1` | Enable gentle turntable spin |
+| `theme` | `auto`, `light`, `dark` | Theme preference |
+
 ## Blender 5.3 Asset Pipeline
 
 ```bash

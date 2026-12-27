@@ -34,6 +34,15 @@
   color-scheme: dark;
 }
 
+/* True transparent canvas background when embedded in an iframe via #widget or ?widget=1 */
+:root[data-widget='true'],
+:root[data-widget='true'] body,
+:root[data-widget='true'] #root,
+:root[data-widget='true'] .mossy-app {
+  background: transparent !important;
+  color-scheme: normal !important;
+}
+
 * {
   box-sizing: border-box;
   -webkit-tap-highlight-color: transparent;
