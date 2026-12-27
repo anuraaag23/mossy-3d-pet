@@ -329,10 +329,14 @@ describe('JumpPhysics', () => {
     const climbPose = evalMany({ grabState: 'climb' });
     const peekRight = evalMany({ peekBehind: 'right' });
     const peekLeft = evalMany({ peekBehind: 'left' });
+    const fearPose = evalMany({ fallMood: 'fear' });
 
     expect(fallPose.mouthRound).toBeGreaterThan(0.55);
     expect(fallPose.browLift).toBeGreaterThan(0.35);
     expect(wincePose.lidUpper).toBeGreaterThan(0.75);
+    expect(fearPose.pupilScale).toBeLessThan(0.78);
+    expect(fearPose.browAngle).toBeGreaterThan(0.35);
+    expect(fearPose.mouthSmile).toBeLessThan(-0.2);
     expect(hangPose.handTargetL[1]).toBeGreaterThan(0.7);
     expect(climbPose.browAngle).toBeLessThan(0);
     // Right peek tilts head toward +X (-rotation.z) and grips card edge on left (-X)

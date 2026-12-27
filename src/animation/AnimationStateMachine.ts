@@ -51,7 +51,7 @@ export interface EvalPoseContext {
   verticalVel?: number;
   peekBehind?: 'none' | 'top' | 'left' | 'right';
   grabState?: 'none' | 'hang' | 'climb';
-  fallMood?: 'none' | 'fall' | 'afterFall';
+  fallMood?: 'none' | 'fall' | 'afterFall' | 'fear';
   afterFallProgress?: number;
   needs: NeedsState;
   dt: number;
@@ -760,6 +760,23 @@ export class AnimationStateMachine {
         target.mouthOpen = 0.58;
         target.mouthSmile = 0.72 + 0.28 * rec;
       }
+    } else if (fallMood === 'fear' && !ctx.carrying) {
+      // Startled fear/worry: wide eyes, shrunk pupils, pinched high brows, shivering tremor & raised fists!
+      target.crouch = 0.08;
+      target.lidUpper = -0.28;
+      target.lidLower = 0.0;
+      target.browLift = 0.44;
+      target.browAngle = 0.42;
+      target.pupilScale = 0.72;
+      target.mouthOpen = 0.56;
+      target.mouthRound = 0.72;
+      target.mouthSmile = -0.35;
+      target.leanZ = Math.sin(T * 34) * 0.045;
+      target.headTiltZ = Math.cos(T * 28) * 0.04;
+      target.handTargetL = [-0.62, 0.24 + Math.sin(T * 24) * 0.025, 0.96];
+      target.handTargetR = [0.62, 0.24 - Math.sin(T * 24) * 0.025, 0.96];
+      target.handCurlL = 0.78;
+      target.handCurlR = 0.78;
     }
 
     // Autonomous blinking

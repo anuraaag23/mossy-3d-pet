@@ -254,7 +254,8 @@ export class MossyEngine {
   private roamPeek: 'none' | 'top' | 'left' | 'right' = 'none';
   private roamGrab: 'none' | 'hang' | 'climb' = 'none';
   private roamTurnSnapTimer = 0;
-  private roamFallMood: 'none' | 'fall' | 'afterFall' = 'none';
+  private roamFallMood: 'none' | 'fall' | 'afterFall' | 'fear' = 'none';
+  private fearTimer = 0;
   private afterFallTimer = 0;
   private afterFallDuration = 0.9;
   private lastFlipAngle = 0;
@@ -1902,7 +1903,16 @@ export class MossyEngine {
   private handleRightClick(zone: TouchZone, localHit: THREE.Vector3, localNorm: THREE.Vector3): void {
     this.wake(true);
     this.hudTimer = 0;
+    if (this.isWidget && window.parent !== window && this.roamPeek !== 'none') {
+      this.roamPeek = 'none';
+      this.fearTimer = 1.5;
+      this.sound.playSurprised();
+      this.say('Eek!!', 1.4);
+      window.parent.postMessage({ mossyEvent: 'peekTouched' }, '*');
+      return;
+    }
     if (this.registerTrouble('rightClick')) {
+      this.fearTimer = 1.8;
       this.startAction('cry', 2.8);
       this.sound.playSad();
       this.emitFx('💧', '#7ee8ff', 3);
@@ -2037,6 +2047,14 @@ export class MossyEngine {
     };
 
     if (hit) {
+      if (this.isWidget && window.parent !== window && this.roamPeek !== 'none') {
+        this.roamPeek = 'none';
+        this.fearTimer = 1.5;
+        this.sound.playSurprised();
+        this.say('Eek!!', 1.4);
+        window.parent.postMessage({ mossyEvent: 'peekTouched' }, '*');
+        return;
+      }
       const camDir = this.studio.camera.getWorldDirection(new THREE.Vector3());
       this.dragPlane.setFromNormalAndCoplanarPoint(camDir, hit.point);
       this.markUserPlaying(16);
@@ -2238,6 +2256,7 @@ export class MossyEngine {
         this.vel.y = clamp(this.vel.y, -4.0, 4.5);
       }
       if (p.shake > 5) {
+        this.fearTimer = 1.6;
         this.registerTrouble('shake');
         this.startAction('dizzy', 3.0);
         this.need('love', -0.04);
@@ -2424,11 +2443,17 @@ export class MossyEngine {
     }
     if (cmd === 'roamFall') {
       const f = data.arg;
-      if (f === 'fall' || f === 'afterFall' || f === 'none') {
+      if (f === 'fall' || f === 'afterFall' || f === 'fear' || f === 'none') {
         this.roamFallMood = f;
         if (f === 'afterFall') {
           this.afterFallTimer = this.afterFallDuration;
           this.softBody.addSquashVelocity(-9.0);
+        } else if (f === 'fear') {
+          this.fearTimer = 1.9;
+          this.softBody.addSquashVelocity(3.2);
+          this.sound.playSurprised();
+        } else if (f === 'none') {
+          this.fearTimer = 0;
         }
       }
       return;
@@ -2876,14 +2901,22 @@ export class MossyEngine {
         this.roamFallMood = 'none';
       }
     }
-    const autoFallMood: 'none' | 'fall' | 'afterFall' =
+    if (this.fearTimer > 0) {
+      this.fearTimer = Math.max(0, this.fearTimer - dt);
+      if (this.fearTimer === 0 && this.roamFallMood === 'fear') {
+        this.roamFallMood = 'none';
+      }
+    }
+    const autoFallMood: 'none' | 'fall' | 'afterFall' | 'fear' =
       this.afterFallTimer > 0
         ? 'afterFall'
-        : this.roamFallMood !== 'none'
-          ? this.roamFallMood
-          : !carrying && this.vel.y < -3.6 && this.act !== 'jump'
-            ? 'fall'
-            : 'none';
+        : this.fearTimer > 0
+          ? 'fear'
+          : this.roamFallMood !== 'none'
+            ? this.roamFallMood
+            : !carrying && this.vel.y < -3.6 && this.act !== 'jump'
+              ? 'fall'
+              : 'none';
     const afterFallProgress =
       this.afterFallTimer > 0 ? 1 - this.afterFallTimer / this.afterFallDuration : 0;
 

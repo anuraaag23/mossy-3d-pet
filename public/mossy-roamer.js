@@ -607,6 +607,55 @@
     }
   };
 
+  // Touched while peeking: get startled with fear expression and DROP onto the next bottom card or ground!
+  const dropFromPeek = () => {
+    if (mode !== 'hide' && !hideState) return;
+    stopMotion();
+    const el = hideState?.el || currentPerch;
+    const side = hideState?.side || 'top';
+    const ratio = hideState?.ratio ?? 0.5;
+    clearHideClip();
+    camouflaged = false;
+    currentPerch = null;
+    if (el) {
+      const r = el.getBoundingClientRect();
+      if (side === 'left') {
+        applyPos(r.left - FRAME_W / 2 - SIZE * 0.34, r.top + r.height * ratio - FRAME_H + FOOT_OFFSET + 10, true);
+      } else if (side === 'right') {
+        applyPos(r.right - FRAME_W / 2 + SIZE * 0.34, r.top + r.height * ratio - FRAME_H + FOOT_OFFSET + 10, true);
+      } else {
+        applyPos(r.left + r.width * ratio - FRAME_W / 2, r.top - FRAME_H + FOOT_OFFSET - 12, true);
+      }
+    }
+    send('reveal', { line: '' });
+    send('roamFall', 'fear');
+    send('say', 'Eek!!', 1.4);
+    const kickX = side === 'left' ? -68 : side === 'right' ? 68 : 0;
+    startGravityDrop(kickX, -145);
+  };
+
+  // Detect if Mossy was dragged and released right next to the LEFT or RIGHT edge of a card!
+  const findNearbyCardSide = (cx, cy) => {
+    const cards = Array.from(document.querySelectorAll('.card, .photo-card, img, .carousel, .slide.active, [data-mossy-perch]'));
+    let best = null;
+    for (const el of cards) {
+      if (el === iframe || el.hasAttribute('data-mossy-skip')) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 80 || r.height < 48) continue;
+      if (cy < r.top + 8 || cy > r.bottom - 10) continue;
+      const dLeft = Math.abs(cx - r.left);
+      const dRight = Math.abs(cx - r.right);
+      const ratio = clamp((cy - r.top) / Math.max(1, r.height), 0.24, 0.72);
+      if (dLeft <= 64 && hasSideClearance(el, 'left')) {
+        if (!best || dLeft < best.dist) best = { el, side: 'left', ratio, dist: dLeft };
+      }
+      if (dRight <= 64 && hasSideClearance(el, 'right')) {
+        if (!best || dRight < best.dist) best = { el, side: 'right', ratio, dist: dRight };
+      }
+    }
+    return best;
+  };
+
   const stopMotion = () => {
     if (animRaf) cancelAnimationFrame(animRaf);
     if (animTimer) clearTimeout(animTimer);
@@ -1078,59 +1127,82 @@
     scheduleNext();
   };
 
-  // Escape & hide behind the farthest visible card when the user troubles Mossy (rapid pokes / rough shake)!
+  // Worried escape: NEVER jump straight into a peek! First show fear expression, jump onto a card/nearest ledge visibly, THEN hide/peek!
   const escapeWhenTroubled = (reason = 'poke') => {
     userPlayUntil = 0;
-    troubledUntil = Date.now() + 7500;
+    troubledUntil = Date.now() + 9200;
     clearTimeout(autoTimer);
     stopMotion();
     if (hideState) clearHideClip();
+    send('roamFall', 'fear');
     const perches = getVisiblePerches();
     if (!perches.length) {
-      send('say', reason === 'shake' ? 'Too dizzy! Stop!' : 'Hmph! Too rough!', 2.0);
+      send('say', reason === 'shake' ? 'Too dizzy! Stop!' : 'Hmph! Scared!', 1.8);
       scheduleNext();
       return;
     }
     const myCx = curX + FRAME_W / 2;
     const myCy = curY + FRAME_H - FOOT_OFFSET;
-    const escapeEl = perches
-      .slice()
-      .sort((a, b) => {
-        const ra = a.getBoundingClientRect();
-        const rb = b.getBoundingClientRect();
-        const da = Math.hypot(ra.left + ra.width * 0.5 - myCx, ra.top - myCy);
-        const db = Math.hypot(rb.left + rb.width * 0.5 - myCx, rb.top - myCy);
-        return db - da;
-      })[0];
-    const line = reason === 'shake' ? 'Whoa! Too shaky, hiding!' : 'Hmph! Too rough, hiding!';
-    if (escapeEl && escapeEl !== currentPerch) {
-      // Smooth route card-by-card or calm short hop, then hide (never an instant cross-screen teleport!)
-      send('say', line, 1.8);
-      const rCur = currentPerch?.getBoundingClientRect();
-      const rEsc = escapeEl.getBoundingClientRect();
-      const dist = rCur ? Math.hypot(rEsc.left - rCur.left, rEsc.top - rCur.top) : 0;
-      if (dist > 380) {
-        const nearby = perches.filter((el) => el !== currentPerch).sort((a, b) => {
-          const ra = a.getBoundingClientRect();
-          const rb = b.getBoundingClientRect();
-          return Math.hypot(ra.left + ra.width * 0.5 - myCx, ra.top - myCy) - Math.hypot(rb.left + rb.width * 0.5 - myCx, rb.top - myCy);
-        })[0] || escapeEl;
-        launchJumpTo(nearby, 0.5, undefined, '', () => {
-          const side = choosePeekSide(nearby);
-          hideBehind(nearby, side, side === 'top' ? 0.5 : 0.46, chameleonEnabled);
-        });
-      } else {
-        launchJumpTo(escapeEl, 0.5, undefined, '', () => {
-          const side = choosePeekSide(escapeEl);
-          hideBehind(escapeEl, side, side === 'top' ? 0.5 : 0.46, chameleonEnabled);
-        });
-      }
-    } else if (escapeEl) {
-      const side = choosePeekSide(escapeEl);
-      hideBehind(escapeEl, side, side === 'top' ? 0.5 : 0.46, chameleonEnabled);
+    const others = perches.filter((el) => el !== currentPerch).sort((a, b) => {
+      const ra = a.getBoundingClientRect();
+      const rb = b.getBoundingClientRect();
+      return Math.hypot(ra.left + ra.width * 0.5 - myCx, ra.top - myCy) - Math.hypot(rb.left + rb.width * 0.5 - myCx, rb.top - myCy);
+    });
+    const firstLanding = others[0] || perches[0];
+    const line = reason === 'shake' ? 'Whoa! Scary shake!' : 'Eek! Running away!';
+    send('say', line, 1.5);
+    const hideAfterPause = (el) => {
+      window.setTimeout(() => {
+        if (destroyed || mode !== 'idle' || Date.now() < userPlayUntil) return;
+        const side = choosePeekSide(el);
+        hideBehind(el, side, side === 'top' ? 0.5 : 0.46, chameleonEnabled);
+      }, 720);
+    };
+    if (firstLanding && firstLanding !== currentPerch) {
+      // Step 1: jump visibly onto the nearest card/ledge with fear expression
+      launchJumpTo(firstLanding, 0.5, undefined, '', () => {
+        send('roamFall', 'fear');
+        // Step 2: optional second short hop to a second card before finally sneaking behind to hide!
+        const second = others[1];
+        if (second && Math.random() < 0.45) {
+          window.setTimeout(() => {
+            if (destroyed || mode !== 'idle' || Date.now() < userPlayUntil) return;
+            launchJumpTo(second, 0.5, undefined, '', () => hideAfterPause(second));
+          }, 420);
+        } else {
+          hideAfterPause(firstLanding);
+        }
+      });
+    } else if (firstLanding) {
+      hideAfterPause(firstLanding);
     }
     scheduleNext();
   };
+
+  const finishDrag = () => {
+    if (mode !== 'drag') return;
+    mode = 'idle';
+    iframe.style.cursor = 'grab';
+    const now = performance.now();
+    const totalMoved = Math.hypot(curX - dragOriginX, curY - dragOriginY);
+    const stale = now - dragLastT > 90;
+    const tinyClick = totalMoved < 36 || now - dragStartT < 160;
+    // If dropped beside a card's LEFT or RIGHT edge, snap right into side peeking!
+    const dropCx = curX + FRAME_W / 2;
+    const dropCy = curY + FRAME_H - FOOT_OFFSET - SIZE * 0.28;
+    const edgeSnap = findNearbyCardSide(dropCx, dropCy);
+    if (edgeSnap && !tinyClick) {
+      hideBehind(edgeSnap.el, edgeSnap.side, edgeSnap.ratio, chameleonEnabled);
+    } else if (tinyClick || stale) {
+      startGravityDrop(0, 0);
+    } else {
+      startGravityDrop(dragVx, dragVy);
+    }
+  };
+
+  window.addEventListener('pointerup', finishDrag);
+  window.addEventListener('mouseup', finishDrag);
+  window.addEventListener('blur', finishDrag);
 
   window.addEventListener('message', (e) => {
     if (e.source !== iframe.contentWindow) return;
@@ -1180,20 +1252,13 @@
         .find((el) => el !== iframe);
       if (under) syncEnvironmentLight(under, 0.5);
     } else if (msg.mossyEvent === 'dragEnd' && mode === 'drag') {
-      iframe.style.cursor = 'grab';
-      const now = performance.now();
-      const totalMoved = Math.hypot(curX - dragOriginX, curY - dragOriginY);
-      const stale = now - dragLastT > 90;
-      const tinyClick = totalMoved < 36 || now - dragStartT < 160;
-      if (tinyClick || stale) {
-        startGravityDrop(0, 0);
-      } else {
-        startGravityDrop(dragVx, dragVy);
-      }
+      finishDrag();
+    } else if (msg.mossyEvent === 'peekTouched') {
+      dropFromPeek();
     } else if (msg.mossyEvent === 'rightClick') {
       extendUserPlay(16000);
       if (mode === 'hide' || hideState) {
-        popOutFromHide('Eek! Caught me!');
+        dropFromPeek();
       }
     } else if (msg.mossyEvent === 'speech') {
       if (mode === 'hide' || hideState) return;
@@ -1244,6 +1309,12 @@
       return;
     }
 
+    // 10% rare spontaneous startled/fear reaction keeping personality expressive
+    if (currentPerch && Math.random() < 0.10) {
+      send('roamFall', 'fear');
+      return;
+    }
+
     // 20% chance: hide behind the card choosing only a side with real open clearance!
     if (currentPerch && Math.random() < 0.20) {
       const side = choosePeekSide(currentPerch);
@@ -1290,7 +1361,7 @@
 
   const onHover = (e) => {
     if (paused || mode !== 'idle' || destroyed || isMobile()) return;
-    if (Date.now() < userPlayUntil) return;
+    if (Date.now() < userPlayUntil || Date.now() < troubledUntil) return;
     const el = e.target;
     if (!(el instanceof Element)) return;
     if (el.matches('img, [data-mossy-hover]') && el !== currentPerch) {
@@ -1440,6 +1511,9 @@
       stopMotion();
       window.removeEventListener('scroll', syncScroll);
       window.removeEventListener('resize', syncScroll);
+      window.removeEventListener('pointerup', finishDrag);
+      window.removeEventListener('mouseup', finishDrag);
+      window.removeEventListener('blur', finishDrag);
       document.removeEventListener('pointerenter', onHover, true);
       peekBubble.remove();
       iframe.remove();
