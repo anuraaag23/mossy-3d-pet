@@ -115,17 +115,18 @@ export class AnimationStateMachine {
     target.headTiltZ = Math.sin(T * 0.85) * 0.04;
     target.headNod = Math.sin(T * 1.2) * 0.025;
 
-    // Locomotion layering (calm, natural toddler-like waddle synced 1:1 to real footstep stride)
+    // Locomotion layering (calm, natural toddler-like waddle synced 1:1 contralateral to real forward footstep stride)
     if (ctx.walking || ctx.running) {
       const freq = ctx.running ? 11.2 : 6.0;
       const s = Math.sin(T * freq);
+      const c = Math.cos(T * freq);
       const bob = Math.abs(s);
       target.bopY = bob * (ctx.running ? 0.20 : 0.09);
       target.leanZ = s * (ctx.running ? 0.10 : 0.065);
       target.leanX = ctx.running ? 0.19 : 0.08;
-      target.twistY = s * (ctx.running ? 0.14 : 0.07);
-      target.handTargetL = [-1.24, -0.70 + Math.abs(s) * 0.06, 0.28 - s * (ctx.running ? 0.56 : 0.28)];
-      target.handTargetR = [1.24, -0.70 + Math.abs(s) * 0.06, 0.28 + s * (ctx.running ? 0.56 : 0.28)];
+      target.twistY = -c * (ctx.running ? 0.14 : 0.07);
+      target.handTargetL = [-1.24, -0.70 + Math.abs(s) * 0.06, 0.28 + c * (ctx.running ? 0.52 : 0.26)];
+      target.handTargetR = [1.24, -0.70 + Math.abs(s) * 0.06, 0.28 - c * (ctx.running ? 0.52 : 0.26)];
       target.handCurlL = ctx.running ? 0.72 : 0.48;
       target.handCurlR = ctx.running ? 0.72 : 0.48;
       if (ctx.running) {

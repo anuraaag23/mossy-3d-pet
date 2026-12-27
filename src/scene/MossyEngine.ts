@@ -3314,11 +3314,11 @@ export class MossyEngine {
           );
           f.yaw = this.faceYaw;
         } else if (this.roamWalking || (this.isWidget && this.running && !this.settings.autoBehavior)) {
-          // Real alternating treadmill footstep cycle matched to natural walking speed (~2 steps/sec!)
+          // Real alternating FORWARD treadmill gait: foot lifts at back (-cos = -1), swings forward (+cos -> -cos = +1), plants & pushes back!
           const freq = this.running ? 11.2 : 6.0;
           const phase = this.simTime * freq + (idx === 0 ? 0 : Math.PI);
           const swing = Math.max(0, Math.sin(phase));
-          const stride = Math.cos(phase) * (this.running ? 0.22 : 0.14);
+          const stride = -Math.cos(phase) * (this.running ? 0.22 : 0.14);
           f.pos.set(
             this.pos.x + Math.cos(this.faceYaw) * spread * f.side + fw.x * (reach + stride),
             ankleY + swing * (this.running ? 0.22 : 0.13),
@@ -3398,8 +3398,14 @@ export class MossyEngine {
       } else {
         const jp = this.jumpPhysics.activePhase;
         const airPitch = jp === 'rise' ? 0.62 : jp === 'apex' ? 0.34 : jp === 'fall' ? -0.14 : 0.42;
+        const gaitFreq = this.running ? 11.2 : 6.0;
+        const gaitPhase = this.simTime * gaitFreq + (idx === 0 ? 0 : Math.PI);
+        const gaitPitch =
+          (this.roamWalking || (this.isWidget && this.running && !this.settings.autoBehavior)) && Math.sin(gaitPhase) > 0
+            ? Math.sin(gaitPhase * 2) * 0.22
+            : 0;
         f.foot.rotation.set(
-          airborne ? airPitch : f.step ? Math.sin(f.step.t * Math.PI * 2) * 0.28 : 0,
+          airborne ? airPitch : f.step ? Math.sin(f.step.t * Math.PI * 2) * 0.28 : gaitPitch,
           f.yaw + f.side * 0.12,
           0,
           'YXZ',
