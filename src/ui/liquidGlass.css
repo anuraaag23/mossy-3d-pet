@@ -1,0 +1,761 @@
+:root {
+  --bg: #eef5e6;
+  --fg: #14220f;
+  --fg-muted: rgba(20, 34, 15, 0.62);
+  --surface: rgba(255, 255, 255, 0.56);
+  --surface-strong: rgba(255, 255, 255, 0.80);
+  --surface-pill: rgba(255, 255, 255, 0.72);
+  --hairline: rgba(255, 255, 255, 0.72);
+  --hairline-subtle: rgba(20, 34, 15, 0.08);
+  --accent: #3d9a15;
+  --accent-soft: rgba(61, 154, 21, 0.14);
+  --accent-ink: #ffffff;
+  --shadow-dock: 0 18px 44px rgba(22, 48, 12, 0.14), 0 2px 8px rgba(22, 48, 12, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.86);
+  --shadow-sheet: 0 24px 64px rgba(15, 34, 10, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.78);
+  --shadow-chip: 0 8px 24px rgba(22, 48, 12, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.76);
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  --bg: #10170e;
+  --fg: #edf6e4;
+  --fg-muted: rgba(237, 246, 228, 0.62);
+  --surface: rgba(26, 38, 22, 0.54);
+  --surface-strong: rgba(24, 34, 21, 0.82);
+  --surface-pill: rgba(255, 255, 255, 0.14);
+  --hairline: rgba(255, 255, 255, 0.16);
+  --hairline-subtle: rgba(255, 255, 255, 0.08);
+  --accent: #82de42;
+  --accent-soft: rgba(130, 222, 66, 0.18);
+  --accent-ink: #0f1a0b;
+  --shadow-dock: 0 20px 52px rgba(0, 0, 0, 0.42), 0 2px 10px rgba(0, 0, 0, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  --shadow-sheet: 0 28px 72px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  --shadow-chip: 0 10px 28px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', 'Segoe UI', system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.mossy-app {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  user-select: none;
+}
+
+.mossy-stage {
+  position: absolute;
+  inset: 0;
+}
+
+.mossy-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: grab;
+}
+
+.mossy-canvas:active {
+  cursor: grabbing;
+}
+
+/* ---------- Minimal Mood & Needs Floating Chip ---------- */
+.mossy-hud-top {
+  position: fixed;
+  top: max(16px, env(safe-area-inset-top));
+  left: max(16px, env(safe-area-inset-left));
+  right: max(16px, env(safe-area-inset-right));
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  pointer-events: none;
+  z-index: 20;
+}
+
+.mossy-mood-card {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 14px;
+  border-radius: 22px;
+  background: var(--surface);
+  backdrop-filter: blur(22px) saturate(1.7);
+  -webkit-backdrop-filter: blur(22px) saturate(1.7);
+  border: 1px solid var(--hairline);
+  box-shadow: var(--shadow-chip);
+  min-width: 196px;
+}
+
+.mossy-mood-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mossy-mood-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.mossy-mood-title {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.mossy-mood-sub {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  color: var(--fg-muted);
+  text-transform: capitalize;
+}
+
+.mossy-needs-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+
+.mossy-need-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.mossy-need-label {
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--fg-muted);
+}
+
+.mossy-need-track {
+  width: 34px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--hairline-subtle);
+  overflow: hidden;
+}
+
+.mossy-need-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 260ms ease, background-color 260ms ease;
+}
+
+/* Top-right compact utility pills (Spin, Camera, Settings) */
+.mossy-top-actions {
+  display: flex;
+  gap: 8px;
+  pointer-events: auto;
+}
+
+.lg-icon-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 999px;
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+  backdrop-filter: blur(22px) saturate(1.7);
+  -webkit-backdrop-filter: blur(22px) saturate(1.7);
+  color: var(--fg);
+  box-shadow: var(--shadow-chip);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease, color 140ms ease;
+}
+
+.lg-icon-btn:active {
+  transform: scale(0.92);
+}
+
+.lg-icon-btn[aria-pressed='true'] {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: transparent;
+}
+
+/* ---------- Diagnostics Pill ---------- */
+.mossy-diag-badge {
+  position: fixed;
+  top: max(68px, calc(env(safe-area-inset-top) + 52px));
+  right: max(16px, env(safe-area-inset-right));
+  padding: 6px 10px;
+  border-radius: 13px;
+  background: var(--surface-strong);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid var(--hairline-subtle);
+  font-size: 9.8px;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-muted);
+  line-height: 1.35;
+  z-index: 20;
+  pointer-events: none;
+  max-width: min(225px, 34vw);
+}
+
+/* ---------- Speech Bubble ---------- */
+.mossy-bubble {
+  position: fixed;
+  transform: translate(-50%, -100%);
+  padding: 8px 13px;
+  border-radius: 18px;
+  background: var(--surface-strong);
+  backdrop-filter: blur(20px) saturate(1.65);
+  -webkit-backdrop-filter: blur(20px) saturate(1.65);
+  border: 1px solid var(--hairline);
+  box-shadow: var(--shadow-chip);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  max-width: min(230px, 50vw);
+  text-align: center;
+  pointer-events: none;
+  z-index: 24;
+  animation: mossy-bubble-in 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes mossy-bubble-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, calc(-100% + 10px)) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -100%) scale(1);
+  }
+}
+
+/* ---------- Floating FX Particles ---------- */
+.mossy-fx {
+  position: fixed;
+  pointer-events: none;
+  font-size: 22px;
+  font-weight: 600;
+  z-index: 19;
+  animation: mossy-fx-rise 1.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes mossy-fx-rise {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 0) scale(0.75);
+  }
+  18% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+    transform: translate(calc(-50% + var(--fx-dx)), -86px) scale(1.15);
+  }
+}
+
+/* ---------- Apple iOS 27 Clear Liquid Glass Floating Dock ---------- */
+.lg-dock-anchor {
+  position: fixed;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: min(640px, calc(100% - 24px));
+  z-index: 30;
+  pointer-events: none;
+}
+
+.lg-chat-bar {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: min(440px, 100%);
+  padding: 5px 5px 5px 15px;
+  border-radius: 999px;
+  background: var(--surface);
+  backdrop-filter: blur(22px) saturate(1.75);
+  -webkit-backdrop-filter: blur(22px) saturate(1.75);
+  border: 1px solid var(--hairline);
+  box-shadow: var(--shadow-chip);
+  animation: mossy-sheet-rise 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.lg-chat-input {
+  flex: 1;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 13.5px;
+  outline: none;
+  min-width: 0;
+}
+
+.lg-chat-input::placeholder {
+  color: var(--fg-muted);
+}
+
+.lg-chat-send {
+  border: 0;
+  border-radius: 999px;
+  padding: 7px 14px;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  background: var(--accent);
+  color: var(--accent-ink);
+  cursor: pointer;
+  transition: transform 120ms ease;
+}
+
+.lg-chat-send:active {
+  transform: scale(0.94);
+}
+
+.lg-tabbar-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+  pointer-events: auto;
+}
+
+.lg-tabbar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 58px;
+  padding: 5px;
+  border-radius: 29px;
+  background: var(--surface);
+  backdrop-filter: blur(26px) saturate(1.85);
+  -webkit-backdrop-filter: blur(26px) saturate(1.85);
+  border: 1px solid var(--hairline);
+  box-shadow: var(--shadow-dock);
+  overflow: hidden;
+  touch-action: none;
+}
+
+.lg-tabbar-indicator {
+  position: absolute;
+  top: 6px;
+  left: 0;
+  height: 46px;
+  border-radius: 23px;
+  background: var(--surface-pill);
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  box-shadow: 0 4px 16px rgba(15, 35, 10, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  pointer-events: none;
+  will-change: transform, width;
+  transform-origin: center center;
+}
+
+:root[data-theme='dark'] .lg-tabbar-indicator {
+  border-color: rgba(255, 255, 255, 0.2);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+.lg-tab {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 62px;
+  height: 48px;
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  border-radius: 24px;
+  cursor: pointer;
+  transition: color 140ms ease, transform 120ms ease;
+}
+
+.lg-tab[data-active='true'],
+.lg-tab:hover {
+  color: var(--fg);
+}
+
+.lg-tab:active {
+  transform: scale(0.93);
+}
+
+.lg-tab-detached {
+  width: 58px;
+  height: 58px;
+  border-radius: 29px;
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+  backdrop-filter: blur(26px) saturate(1.85);
+  -webkit-backdrop-filter: blur(26px) saturate(1.85);
+  color: var(--fg);
+  box-shadow: var(--shadow-dock);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease;
+}
+
+.lg-tab-detached:active {
+  transform: scale(0.92);
+}
+
+.lg-tab-detached[aria-expanded='true'] {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: transparent;
+}
+
+/* ---------- Translucent Floating Sheets (Wardrobe / Settings) ---------- */
+.mossy-sheet {
+  position: fixed;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(92px, calc(env(safe-area-inset-bottom) + 78px));
+  width: min(340px, calc(100% - 32px));
+  max-height: min(64vh, calc(100vh - 178px));
+  overflow-y: auto;
+  padding: 18px;
+  border-radius: 28px;
+  background: var(--surface-strong);
+  backdrop-filter: blur(30px) saturate(1.8);
+  -webkit-backdrop-filter: blur(30px) saturate(1.8);
+  border: 1px solid var(--hairline);
+  box-shadow: var(--shadow-sheet);
+  z-index: 40;
+  animation: mossy-sheet-rise 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes mossy-sheet-rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.mossy-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+
+.mossy-sheet-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+
+.mossy-section-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+  margin: 14px 0 8px;
+}
+
+.mossy-outfit-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.mossy-outfit-btn {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 10px 6px;
+  border-radius: 18px;
+  border: 1px solid var(--hairline-subtle);
+  background: rgba(125, 145, 115, 0.08);
+  color: var(--fg);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 120ms ease, border-color 140ms ease, background-color 140ms ease;
+}
+
+.mossy-sheet-compact {
+  max-height: min(76vh, calc(100vh - 138px));
+  padding: 14px 16px;
+}
+
+.mossy-sheet-compact .mossy-sheet-head {
+  margin-bottom: 8px;
+}
+
+.mossy-sheet-compact .mossy-section-label {
+  margin: 10px 0 6px;
+}
+
+.mossy-sheet-compact .mossy-outfit-btn {
+  padding: 7px 4px;
+  gap: 3px;
+  border-radius: 15px;
+  font-size: 11px;
+}
+
+.mossy-key-hint {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+  font-size: 9px;
+  font-weight: 600;
+  color: var(--fg-muted);
+  opacity: 0.72;
+  letter-spacing: 0.02em;
+}
+
+.mossy-outfit-btn:active {
+  transform: scale(0.94);
+}
+
+.mossy-outfit-btn[aria-pressed='true'] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--fg);
+}
+
+.mossy-outfit-dot {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 3px 8px rgba(0, 0, 0, 0.14);
+}
+
+.mossy-swatch-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+
+.mossy-swatch-btn {
+  width: 100%;
+  height: 32px;
+  border-radius: 999px;
+  border: 2px solid transparent;
+  cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 3px 10px rgba(0, 0, 0, 0.12);
+  transition: transform 120ms ease, border-color 140ms ease;
+}
+
+.mossy-swatch-btn[aria-pressed='true'] {
+  border-color: var(--fg);
+  transform: scale(1.04);
+}
+
+/* ---------- Settings Controls ---------- */
+.mossy-setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 0;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.mossy-seg {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--hairline-subtle);
+}
+
+.mossy-seg-3 {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.mossy-seg button {
+  border: 0;
+  border-radius: 999px;
+  padding: 6px 4px;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+
+.mossy-seg button[aria-pressed='true'] {
+  background: var(--surface-strong);
+  color: var(--fg);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.1);
+}
+
+.mossy-slider-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 0;
+  font-size: 12.5px;
+}
+
+.mossy-slider-head {
+  display: flex;
+  justify-content: space-between;
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.mossy-range {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+/* Authentic iOS 27 Dual-Mode Liquid Glass Toggle Switch */
+.lg-toggle {
+  position: relative;
+  width: 54px;
+  height: 30px;
+  border-radius: 999px;
+  border: 0;
+  padding: 0;
+  background: rgba(120, 130, 118, 0.34);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 180ms ease;
+}
+
+.lg-toggle[aria-checked='true'] {
+  background: var(--accent);
+}
+
+.lg-toggle-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 1);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  pointer-events: none;
+  will-change: transform, background-color;
+}
+
+.mossy-action-btn {
+  width: 100%;
+  margin-top: 8px;
+  padding: 9px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--hairline-subtle);
+  background: rgba(125, 145, 115, 0.12);
+  color: var(--fg);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.mossy-action-btn:hover {
+  background: rgba(125, 145, 115, 0.22);
+}
+
+.mossy-btn-danger {
+  color: #dc2626;
+}
+
+/* ---------- Mobile Responsive Refinements ---------- */
+@media (max-width: 560px) {
+  .lg-tab {
+    min-width: 48px;
+    padding: 0 6px;
+    font-size: 9px;
+  }
+  .mossy-mood-card {
+    min-width: 158px;
+    padding: 9px 11px;
+  }
+  .mossy-need-track {
+    width: 24px;
+  }
+  .mossy-sheet {
+    right: 12px;
+    left: 12px;
+    width: auto;
+  }
+}
+
+/* ---------- Accessibility Preferences ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .mossy-sheet,
+  .mossy-bubble,
+  .lg-chat-bar,
+  .mossy-fx {
+    animation: none !important;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .mossy-mood-card,
+  .lg-tabbar,
+  .lg-tab-detached,
+  .lg-icon-btn,
+  .mossy-sheet,
+  .mossy-bubble,
+  .lg-chat-bar {
+    background: var(--bg);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .mossy-mood-card,
+  .lg-tabbar,
+  .lg-tab-detached,
+  .lg-icon-btn,
+  .mossy-sheet,
+  .mossy-bubble {
+    border-color: var(--fg);
+  }
+}

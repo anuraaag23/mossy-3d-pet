@@ -1,0 +1,16 @@
+{
+  "FileVersion": 3,
+  "EngineAssociation": "5.5",
+  "Category": "",
+  "Description": "MOSSY — Unreal Engine 5.5 Groom, Chaos Cloth, Control Rig & Lumen Import Template (NOT compiled locally; requires UE 5.5+ and ~60-100 GB free disk).",
+  "Plugins": [
+    { "Name": "HairStrands", "Enabled": true },
+    { "Name": "ControlRig", "Enabled": true },
+    { "Name": "IKRig", "Enabled": true },
+    { "Name": "ChaosClothAsset", "Enabled": true },
+    { "Name": "ChaosClothAssetEditor", "Enabled": true },
+    { "Name": "GLTFImporter", "Enabled": true },
+    { "Name": "EnhancedInput", "Enabled": true },
+    { "Name": "MetaSound", "Enabled": true }
+  ]
+}

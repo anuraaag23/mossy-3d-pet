@@ -1,0 +1,245 @@
+import { describe, expect, it } from 'vitest';
+import * as THREE from 'three';
+import { CollisionWorld, MOSSY_METRICS } from '../src/physics/CollisionWorld';
+import { SoftBodySim } from '../src/physics/SoftBody';
+import { ClothPatch } from '../src/physics/ClothSim';
+import { solveTwoBoneIK } from '../src/physics/TwoBoneIK';
+import { ToyPhysics } from '../src/physics/ToyPhysics';
+import { CryParticleSystem } from '../src/scene/CryParticleSystem';
+import { BubbleParticleSystem } from '../src/scene/BubbleParticleSystem';
+import { ConfettiParticleSystem } from '../src/scene/ConfettiParticleSystem';
+import { PersonalityAI, computeMoodLabel } from '../src/animation/PersonalityAI';
+import { AnimationStateMachine } from '../src/animation/AnimationStateMachine';
+import { applyOfflineDecay, defaultNeeds } from '../src/core/storage';
+import { createSeededRandom } from '../src/core/math';
+
+describe('CollisionWorld', () => {
+  const cw = new CollisionWorld();
+
+  it('pushes hands trying to enter stomach strictly outside the torso', () => {
+    const insideBelly = { x: 0.0, y: -0.35, z: 0.2 };
+    const shoulder = { x: 0.92, y: -0.1, z: 0.08 };
+    const resolved = cw.resolveHandTargetLocal(insideBelly, shoulder, 0.16, 1.5);
+    const check = cw.resolveTorsoLocal(resolved, 0.14);
+    expect(check.collided).toBe(false);
+    expect(Math.hypot(resolved.x, resolved.z)).toBeGreaterThan(0.8);
+  });
+
+  it('keeps points above the floor plane', () => {
+    const rig = new THREE.Matrix4();
+    const inv = new THREE.Matrix4();
+    const res = cw.resolveWorldParticle(
+      { x: 0.3, y: MOSSY_METRICS.FLOOR_Y - 0.8, z: 0.4 },
+      inv,
+      rig,
+      0.04,
+    );
+    expect(res.collided).toBe(true);
+    expect(res.position.y).toBeGreaterThanOrEqual(MOSSY_METRICS.FLOOR_Y + 0.02);
+  });
+});
+
+describe('SoftBodySim', () => {
+  it('compresses on local impulse and recovers softly to zero', () => {
+    const sb = new SoftBodySim();
+    sb.addLocalImpulse({ x: 0, y: -0.25, z: 0.95 }, { x: 0, y: 0, z: -1 }, 0.25, 0.5);
+    sb.step(0.05, true);
+    const peak = Math.abs(sb.evaluateOffsetLocal({ x: 0, y: -0.25, z: 0.95 }).z);
+    expect(peak).toBeGreaterThan(0.01);
+
+    for (let i = 0; i < 120; i++) sb.step(0.033, true);
+    const settled = Math.abs(sb.evaluateOffsetLocal({ x: 0, y: -0.25, z: 0.95 }).z);
+    expect(settled).toBeLessThan(0.005);
+  });
+});
+
+describe('CryParticleSystem', () => {
+  it('emits droplets on cry onset, spawns floor ripples on impact, and settles idle', () => {
+    const scene = new THREE.Scene();
+    const cry = new CryParticleSystem(scene, MOSSY_METRICS.FLOOR_Y);
+    const eyeL = new THREE.Vector3(-0.28, 0.34, 0.68);
+    const eyeR = new THREE.Vector3(0.28, 0.34, 0.68);
+
+    // Idle produces zero active particles
+    cry.update(0.016, 0, 0, eyeL, eyeR, 0);
+    expect(cry.activeDropletCount).toBe(0);
+    expect(cry.activeRippleCount).toBe(0);
+    expect(cry.activeSparkCount).toBe(0);
+
+    // Onset of crying triggers bilateral burst + mist sparks
+    cry.update(0.016, 1.0, 0.1, eyeL, eyeR, 0);
+    expect(cry.activeDropletCount).toBeGreaterThanOrEqual(8);
+    expect(cry.activeSparkCount).toBeGreaterThanOrEqual(2);
+
+    // Simulate gravity arc until droplets strike floor and spawn splash ripples
+    let sawRipple = false;
+    for (let i = 0; i < 65; i++) {
+      cry.update(0.02, 0, 0.12 + i * 0.02, eyeL, eyeR, 0);
+      if (cry.activeRippleCount > 0) sawRipple = true;
+    }
+    expect(sawRipple).toBe(true);
+
+    // Advance well past max particle lifetimes and verify clean idle shutdown
+    for (let i = 0; i < 80; i++) {
+      cry.update(0.033, 0, 2.0 + i * 0.033, eyeL, eyeR, 0);
+    }
+    expect(cry.activeDropletCount).toBe(0);
+    expect(cry.activeRippleCount).toBe(0);
+    expect(cry.activeSparkCount).toBe(0);
+    cry.dispose();
+  });
+});
+
+describe('BubbleParticleSystem & ConfettiParticleSystem', () => {
+  it('drifts soap bubbles upward, emits pop events, and settles confetti cleanly', () => {
+    const scene = new THREE.Scene();
+    const bubbles = new BubbleParticleSystem(scene, MOSSY_METRICS.FLOOR_Y);
+    const confetti = new ConfettiParticleSystem(scene, MOSSY_METRICS.FLOOR_Y);
+    const origin = new THREE.Vector3(0, 0, 0);
+
+    bubbles.emitWave(origin, 0, 12);
+    let totalPopped = 0;
+    for (let i = 0; i < 200; i++) {
+      totalPopped += bubbles.update(0.03, i * 0.03);
+    }
+    expect(totalPopped).toBe(12);
+    expect(bubbles.activeCount).toBe(0);
+
+    confetti.emitBurst(origin, 60, 1.0);
+    confetti.update(0.016, 0.016);
+    expect(confetti.activeCount).toBe(60);
+    for (let i = 0; i < 160; i++) {
+      confetti.update(0.033, i * 0.033);
+    }
+    expect(confetti.activeCount).toBe(0);
+
+    bubbles.dispose();
+    confetti.dispose();
+  });
+});
+
+describe('ClothPatch XPBD', () => {
+  it('maintains bounded cloth positions and prevents body penetration', () => {
+    const cw = new CollisionWorld();
+    const mat = new THREE.MeshBasicMaterial();
+    const patch = new ClothPatch({
+      name: 'test-scarf',
+      cols: 3,
+      rows: 6,
+      width: 0.24,
+      height: 0.72,
+      material: mat,
+      localOrigin: new THREE.Vector3(0, -0.5, 0.95),
+    });
+
+    const rig = new THREE.Matrix4();
+    const inv = new THREE.Matrix4();
+    for (let i = 0; i < 60; i++) {
+      patch.step(1 / 60, rig, inv, cw, {
+        substeps: 4,
+        gravity: 9.8,
+        wind: { x: 0.4, y: 0, z: -1.8 }, // blowing straight toward Mossy's torso!
+        time: i / 60,
+        damping: 0.03,
+        enabled: true,
+      });
+    }
+
+    for (let i = 3; i < patch.count; i++) {
+      const px = patch.pos[i * 3]!;
+      const py = patch.pos[i * 3 + 1]!;
+      const pz = patch.pos[i * 3 + 2]!;
+      expect(Number.isFinite(px) && Number.isFinite(py) && Number.isFinite(pz)).toBe(true);
+      const col = cw.resolveTorsoLocal({ x: px, y: py, z: pz }, patch.thickness);
+      expect(col.collided).toBe(false);
+    }
+    patch.dispose();
+    mat.dispose();
+  });
+});
+
+describe('solveTwoBoneIK', () => {
+  it('preserves bone lengths within reach', () => {
+    const root = new THREE.Vector3(0.92, -0.1, 0.08);
+    const target = new THREE.Vector3(1.25, -0.68, 0.45);
+    const pole = new THREE.Vector3(0.8, -0.2, -0.6);
+    const l1 = 0.44;
+    const l2 = 0.42;
+    const res = solveTwoBoneIK(root, target, l1, l2, pole);
+    expect(res.joint.distanceTo(root)).toBeCloseTo(l1, 3);
+    expect(res.end.distanceTo(res.joint)).toBeCloseTo(l2, 3);
+  });
+});
+
+describe('ToyPhysics', () => {
+  it('bounces ball off studio floor and away from Mossy body', () => {
+    const toy = new ToyPhysics(0.28);
+    toy.spawn(0, -1.3, 0, 0, -4, 0);
+    const res = toy.step(0.033, MOSSY_METRICS.FLOOR_Y, 2.0, new THREE.Vector3(0, 0, 0), 1.05);
+    expect(res.hitFloor).toBe(true);
+    expect(toy.ball.position.y).toBeCloseTo(MOSSY_METRICS.FLOOR_Y + 0.28, 3);
+    expect(toy.ball.velocity.y).toBeGreaterThan(0);
+
+    toy.spawn(0.5, 0, 0, -5, 0, 0);
+    const bodyRes = toy.step(0.016, MOSSY_METRICS.FLOOR_Y, 2.0, new THREE.Vector3(0, 0, 0), 1.05);
+    expect(bodyRes.hitPet).toBe(true);
+    expect(toy.ball.position.x).toBeGreaterThanOrEqual(1.32);
+    expect(toy.ball.velocity.x).toBeGreaterThan(0);
+  });
+});
+
+describe('PersonalityAI & storage', () => {
+  it('prioritizes hunger/sleep urges and computes accurate mood labels', () => {
+    const ai = new PersonalityAI();
+    const rng = createSeededRandom(42);
+    const hungry = { hunger: 0.95, energy: 0.8, fun: 0.8, love: 0.8 };
+    const traits = { playful: 1, curious: 1, lazy: 1, affectionate: 1 };
+    let begged = 0;
+    for (let i = 0; i < 40; i++) {
+      if (ai.chooseNext(hungry, traits, 1.5, rng).action === 'beg') begged++;
+    }
+    expect(begged).toBeGreaterThan(5);
+    expect(computeMoodLabel('sleep', hungry)).toBe('Sleeping');
+    expect(computeMoodLabel('idle', hungry)).toBe('Happy');
+    expect(computeMoodLabel('dance', hungry)).toBe('Excited');
+    expect(computeMoodLabel('cry', hungry)).toBe('Crying');
+
+    const sm = new AnimationStateMachine();
+    const needy = { hunger: 0.99, energy: 0.1, fun: 0.05, love: 0.05 };
+    let pose = sm.evaluate({
+      action: 'idle', time: 1, elapsed: 0.5, duration: 2,
+      walking: false, running: false, airborne: false, holding: false, carrying: false,
+      talking: false, windup: false, needs: needy, dt: 0.05,
+    });
+    for (let i = 0; i < 40; i++) {
+      pose = sm.evaluate({
+        action: 'idle', time: 1 + i * 0.05, elapsed: 0.5, duration: 2,
+        walking: false, running: false, airborne: false, holding: false, carrying: false,
+        talking: false, windup: false, needs: needy, dt: 0.05,
+      });
+    }
+    expect(pose.mouthSmile).toBeGreaterThan(0.8);
+    expect(pose.mouthOpen).toBeGreaterThan(0.6);
+    expect(pose.cryAmount).toBe(0);
+
+    for (let i = 0; i < 40; i++) {
+      pose = sm.evaluate({
+        action: 'cry', time: 3 + i * 0.05, elapsed: i * 0.05, duration: 2.6,
+        walking: false, running: false, airborne: false, holding: false, carrying: false,
+        talking: false, windup: false, needs: needy, dt: 0.05,
+      });
+    }
+    expect(pose.cryAmount).toBeGreaterThan(0.8);
+    expect(pose.mouthSmile).toBeLessThan(0);
+  });
+
+  it('decays needs accurately over offline elapsed time', () => {
+    const start = defaultNeeds();
+    const res = applyOfflineDecay({ ...start, at: 1000 }, 1000 + 4 * 3_600_000);
+    expect(res.hoursAway).toBeCloseTo(4, 2);
+    expect(res.needs.hunger).toBeGreaterThan(start.hunger);
+    expect(res.needs.energy).toBeGreaterThan(start.energy);
+    expect(res.needs.fun).toBeLessThan(start.fun);
+    expect(res.needs.love).toBeLessThan(start.love);
+  });
+});
