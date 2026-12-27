@@ -255,6 +255,8 @@ export class MossyEngine {
   private readonly isWidget: boolean;
   private readonly hostBubble: boolean;
   private lastHostSpeech = '';
+  private lastWidgetHover = false;
+  private lastHoverReleaseAt = -1;
   private roamFacing: -1 | 0 | 1 | 2 = 0; // 2 = turned around showing back (climbing text/cards)
   private roamWalking = false;
   private roamPeek: 'none' | 'top' | 'left' | 'right' = 'none';
@@ -2060,9 +2062,16 @@ export class MossyEngine {
   private handlePointerDown = (e: PointerEvent): void => {
     this.sound.unlock();
     if (e.button === 2) {
+      const hit = this.raycastZone(e);
+      if (this.isWidget && !hit) {
+        if (window.parent !== window) {
+          this.lastWidgetHover = false;
+          window.parent.postMessage({ mossyEvent: 'hoverState', onPet: false }, '*');
+        }
+        return;
+      }
       e.preventDefault();
       e.stopPropagation();
-      const hit = this.raycastZone(e);
       const zone: TouchZone = (hit?.object.userData['zone'] as TouchZone | undefined) ?? 'body';
       const localHit = new THREE.Vector3();
       const localNorm = new THREE.Vector3(0, 0, -1);
@@ -2071,6 +2080,15 @@ export class MossyEngine {
         localNorm.copy(localHit).negate().normalize();
       }
       this.handleRightClick(zone, localHit, localNorm);
+      return;
+    }
+    const hit = this.raycastZone(e);
+    if (this.isWidget && !hit) {
+      // Never orbit or trap clicks on transparent background pixels inside a website widget iframe!
+      if (window.parent !== window) {
+        this.lastWidgetHover = false;
+        window.parent.postMessage({ mossyEvent: 'hoverState', onPet: false }, '*');
+      }
       return;
     }
     this.canvas.setPointerCapture(e.pointerId);
@@ -2082,7 +2100,6 @@ export class MossyEngine {
       return;
     }
 
-    const hit = this.raycastZone(e);
     const zone: TouchZone = (hit?.object.userData['zone'] as TouchZone | undefined) ?? 'body';
     this.lastZone = hit ? zone : null;
 
@@ -2163,10 +2180,28 @@ export class MossyEngine {
   private handlePointerLeave = (): void => {
     this.hoverHasPrev = false;
     this.hoverSliding = false;
+    if (this.isWidget && this.lastWidgetHover && window.parent !== window) {
+      this.lastWidgetHover = false;
+      window.parent.postMessage({ mossyEvent: 'hoverState', onPet: false }, '*');
+    }
   };
 
   private handlePointerMove = (e: PointerEvent): void => {
     if (!this.pointers.has(e.pointerId)) {
+      if (this.isWidget && window.parent !== window && !this.press) {
+        const overPet = Boolean(this.raycastZone(e));
+        if (overPet) {
+          if (!this.lastWidgetHover) {
+            this.lastWidgetHover = true;
+            window.parent.postMessage({ mossyEvent: 'hoverState', onPet: true }, '*');
+          }
+        } else if (this.lastWidgetHover || this.simTime - this.lastHoverReleaseAt > 0.06) {
+          // Always tell host to drop iframe pointer-events back to 'none' on transparent pixels!
+          this.lastWidgetHover = false;
+          this.lastHoverReleaseAt = this.simTime;
+          window.parent.postMessage({ mossyEvent: 'hoverState', onPet: false }, '*');
+        }
+      }
       // Live cursor slide/hover fur brushing (reacts even without clicking!)
       const dxH = this.hoverHasPrev ? e.clientX - this.hoverPrevX : 0;
       const dyH = this.hoverHasPrev ? e.clientY - this.hoverPrevY : 0;
@@ -2200,6 +2235,7 @@ export class MossyEngine {
       return;
     }
     if (p.mode === 'orbit') {
+      if (this.isWidget) return;
       this.cameraRig.orbit(dx, dy);
       return;
     }

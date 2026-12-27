@@ -92,7 +92,7 @@
     'background:transparent',
     'z-index:2147483000',
     'will-change:transform',
-    'pointer-events:auto',
+    'pointer-events:none',
     'cursor:grab',
     'touch-action:none',
     'transition:opacity 240ms ease',
@@ -1557,6 +1557,7 @@
     const dropCx = curX + FRAME_W / 2;
     const dropCy = curY + FRAME_H - FOOT_OFFSET - SIZE * 0.28;
     const edgeSnap = findNearbyCardSide(dropCx, dropCy);
+    setIframeInteractive(false);
     if (edgeSnap && !tinyClick) {
       hideBehind(edgeSnap.el, edgeSnap.side, edgeSnap.ratio, chameleonEnabled, true, true);
     } else if (tinyClick || stale) {
@@ -1566,6 +1567,53 @@
     }
   };
 
+  // Pass-through transparent box: keep iframe pointer-events:none everywhere EXCEPT Mossy's real unclipped 3D body silhouette!
+  let iframeInteractive = false;
+  const setIframeInteractive = (on) => {
+    const next = Boolean(on || mode === 'drag');
+    if (next === iframeInteractive) return;
+    iframeInteractive = next;
+    iframe.style.pointerEvents = next ? 'auto' : 'none';
+  };
+
+  const isPointOnMossyBody = (cx, cy) => {
+    // Respect active clip-path inset(t r b l) so clicks on cards hiding Mossy go straight to the website!
+    const clip = iframe.style.clipPath || '';
+    const m = clip.match(/inset\(\s*([\d.]+)px\s+([\d.]+)px\s+([\d.]+)px\s+([\d.]+)px\s*\)/i);
+    if (m) {
+      const ct = Number(m[1]);
+      const cr = Number(m[2]);
+      const cb = Number(m[3]);
+      const cl = Number(m[4]);
+      if (cx < curX + cl || cx > curX + FRAME_W - cr || cy < curY + ct || cy > curY + FRAME_H - cb) {
+        return false;
+      }
+    }
+    const bodyPx = getBodyPx();
+    const petCx = curX + FRAME_W / 2;
+    const petFootY = curY + FRAME_H - FOOT_OFFSET;
+    const rx = bodyPx * 0.62;
+    const hatExtra = getHatLift() > 0 ? bodyPx * 0.34 : bodyPx * 0.08;
+    const topY = petFootY - bodyPx - hatExtra;
+    const botY = petFootY + 8;
+    if (cy < topY || cy > botY) return false;
+    const midY = (topY + botY) * 0.5;
+    const ry = Math.max(12, (botY - topY) * 0.5);
+    const nx = (cx - petCx) / Math.max(12, rx);
+    const ny = (cy - midY) / ry;
+    return nx * nx + ny * ny <= 1.08;
+  };
+
+  const onHostPointerMove = (e) => {
+    if (destroyed) return;
+    if (mode === 'drag') {
+      setIframeInteractive(true);
+      return;
+    }
+    setIframeInteractive(isPointOnMossyBody(e.clientX, e.clientY));
+  };
+
+  window.addEventListener('pointermove', onHostPointerMove, { passive: true });
   window.addEventListener('pointerup', finishDrag);
   window.addEventListener('mouseup', finishDrag);
   window.addEventListener('blur', finishDrag);
@@ -1574,11 +1622,14 @@
     if (e.source !== iframe.contentWindow) return;
     const msg = e.data;
     if (!msg || !msg.mossyEvent) return;
-    if (msg.mossyEvent === 'userPlay') {
+    if (msg.mossyEvent === 'hoverState') {
+      if (!msg.onPet && mode !== 'drag') setIframeInteractive(false);
+    } else if (msg.mossyEvent === 'userPlay') {
       extendUserPlay(Math.min(5500, msg.durationMs || 4500));
     } else if (msg.mossyEvent === 'troubled') {
       escapeWhenTroubled(msg.reason);
     } else if (msg.mossyEvent === 'dragStart') {
+      setIframeInteractive(true);
       extendUserPlay(4500);
       hideSeq++;
       stopMotion();
@@ -2039,6 +2090,7 @@
       stopMotion();
       window.removeEventListener('scroll', syncScroll);
       window.removeEventListener('resize', syncScroll);
+      window.removeEventListener('pointermove', onHostPointerMove);
       window.removeEventListener('pointerup', finishDrag);
       window.removeEventListener('mouseup', finishDrag);
       window.removeEventListener('blur', finishDrag);
