@@ -246,6 +246,16 @@ export class MossyEngine {
   private disposed = false;
   private readonly isWidget: boolean;
   private roamFacing: -1 | 0 | 1 = 0;
+  private roamWalking = false;
+  private roamDragging = false;
+  private roamDragTilt = 0;
+  private roamDragLastSX = 0;
+  private roamDragLastSY = 0;
+  private roamStepTimer = 0;
+  private customColorActive = false;
+  private envLightActive = false;
+  private envLightTarget = { r: 1, g: 1, b: 1, lum: 0.82 };
+  private readonly envLightColor = new THREE.Color(1, 1, 1);
   private wardrobeLoaded = false;
   private wardrobeLoading: Promise<void> | null = null;
   private readonly initialGreetOverride: string | null | undefined;
@@ -1303,6 +1313,7 @@ export class MossyEngine {
   }
 
   public setColor(name: FurColorName): void {
+    this.customColorActive = false;
     this.furColor = name;
     saveColor(name);
     this.syncColorTargets();
@@ -1311,7 +1322,29 @@ export class MossyEngine {
     this.sound.playUiTick();
   }
 
+  /** Smoothly morphs Mossy's fur, face clay, lips, hands, feet & undercoat to match ANY sampled hex color. */
+  public setCustomColor(hex: string): void {
+    const baseCol = new THREE.Color(hex);
+    const hsl = { h: 0, s: 0, l: 0 };
+    baseCol.getHSL(hsl);
+    // Keep camouflage vivid & cute (never pitch-black void or blown-out white clipping)
+    const lClamped = clamp(hsl.l, 0.14, 0.82);
+    const sClamped = clamp(hsl.s, 0.08, 0.88);
+    this.tgtBase.setHSL(hsl.h, sClamped, lClamped);
+    this.tgtDeep.setHSL(hsl.h, clamp(sClamped * 1.05, 0.1, 0.92), clamp(lClamped * 0.56, 0.08, 0.55));
+    this.tgtMid.setHSL(hsl.h, clamp(sClamped * 0.96, 0.08, 0.86), clamp(lClamped * 0.88, 0.12, 0.78));
+    this.tgtCream.setHSL(hsl.h, clamp(sClamped * 0.55, 0.04, 0.55), clamp(lClamped + 0.20, 0.36, 0.93));
+    this.tgtBelly.setHSL(hsl.h, clamp(sClamped * 0.65, 0.05, 0.65), clamp(lClamped + 0.14, 0.28, 0.88));
+    this.tgtSkin.setHSL(hsl.h, clamp(sClamped * 0.52, 0.06, 0.58), clamp(lClamped + 0.16, 0.30, 0.86));
+    this.tgtPaw.setHSL(hsl.h, clamp(sClamped * 0.60, 0.06, 0.65), clamp(lClamped + 0.12, 0.26, 0.82));
+    this.tgtUnder.setHSL(hsl.h, clamp(sClamped * 0.95, 0.08, 0.90), clamp(lClamped * 0.42, 0.06, 0.42));
+    this.customColorActive = true;
+    this.colorMorphActive = true;
+    this.softBody.addSquashVelocity(1.5);
+  }
+
   public setSkinTone(name: SkinToneName): void {
+    this.customColorActive = false;
     this.skinTone = name;
     saveSkinTone(name);
     this.syncColorTargets();
@@ -1969,15 +2002,35 @@ export class MossyEngine {
     }
 
     const totalDrag = Math.hypot(e.clientX - p.sx, e.clientY - p.sy);
-    if (p.mode !== 'carry' && totalDrag > 16) {
+    if (p.mode !== 'carry' && totalDrag > (this.isWidget ? 8 : 16)) {
       p.mode = 'carry';
       this.wake(true);
       this.startAction('idle', 0);
       this.sound.playSurprised();
-      this.say('Whoa, I am flying!', 1.8);
+      this.say(this.isWidget ? 'Wheee!' : 'Whoa, I am flying!', 1.5);
+      if (this.isWidget && window.parent !== window) {
+        this.roamDragging = true;
+        this.roamDragLastSX = e.screenX;
+        this.roamDragLastSY = e.screenY;
+        window.parent.postMessage({ mossyEvent: 'dragStart', sx: e.screenX, sy: e.screenY }, '*');
+      }
     }
 
     if (p.mode === 'carry') {
+      if (this.roamDragging && window.parent !== window) {
+        const sdx = e.screenX - this.roamDragLastSX;
+        const sdy = e.screenY - this.roamDragLastSY;
+        this.roamDragLastSX = e.screenX;
+        this.roamDragLastSY = e.screenY;
+        this.roamDragTilt = clamp(this.roamDragTilt * 0.72 + (-sdx * 0.022), -0.45, 0.45);
+        window.parent.postMessage({ mossyEvent: 'dragMove', sx: e.screenX, sy: e.screenY, dx: sdx, dy: sdy }, '*');
+        const d = Math.sign(sdx);
+        if (d !== 0 && d !== p.lastDir && Math.abs(sdx) > 4) {
+          p.shake++;
+          p.lastDir = d;
+        }
+        return;
+      }
       const r = this.canvas.getBoundingClientRect();
       this.raycaster.setFromCamera(
         new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1),
@@ -2012,6 +2065,11 @@ export class MossyEngine {
     }
 
     if (p.mode === 'carry') {
+      if (this.roamDragging && window.parent !== window) {
+        this.roamDragging = false;
+        this.roamDragTilt = 0;
+        window.parent.postMessage({ mossyEvent: 'dragEnd', sx: e.screenX, sy: e.screenY }, '*');
+      }
       if (p.shake > 5) {
         this.startAction('dizzy', 3.0);
         this.need('love', -0.04);
@@ -2131,11 +2189,69 @@ export class MossyEngine {
   };
 
   private handleMessage = (e: MessageEvent): void => {
-    const data = e.data as { petCmd?: keyof MossyCommandApi | 'face' | 'roamRun' | 'roamJump'; arg?: unknown } | null;
+    const data = e.data as {
+      petCmd?: keyof MossyCommandApi | 'face' | 'roamWalk' | 'roamRun' | 'roamJump' | 'setCustomColor' | 'envLight' | 'hide' | 'reveal';
+      arg?: unknown;
+    } | null;
     if (e.source !== window.parent || !data?.petCmd) return;
     const cmd = data.petCmd;
     if (cmd === 'face') {
       if (data.arg === -1 || data.arg === 0 || data.arg === 1) this.roamFacing = data.arg;
+      return;
+    }
+    if (cmd === 'roamWalk') {
+      if (data.arg) {
+        this.wake(true);
+        this.running = false;
+        this.roamWalking = true;
+        this.hasMoveTarget = false;
+        this.startAction('walk', 8.0);
+      } else {
+        this.roamWalking = false;
+        if (this.act === 'walk') this.startAction('idle', 0);
+      }
+      return;
+    }
+    if (cmd === 'setCustomColor') {
+      const hex = typeof data.arg === 'string' ? data.arg : (data.arg as { hex?: string } | null)?.hex;
+      if (hex && /^#[0-9a-f]{6}$/i.test(hex)) {
+        this.setCustomColor(hex);
+      }
+      return;
+    }
+    if (cmd === 'envLight') {
+      const env = data.arg as { r?: number; g?: number; b?: number; lum?: number } | null;
+      if (env && Number.isFinite(env.lum)) {
+        this.envLightActive = true;
+        this.envLightTarget = {
+          r: clamp(env.r ?? 1, 0.25, 1),
+          g: clamp(env.g ?? 1, 0.25, 1),
+          b: clamp(env.b ?? 1, 0.25, 1),
+          lum: clamp(env.lum ?? 0.8, 0.1, 1),
+        };
+      }
+      return;
+    }
+    if (cmd === 'hide') {
+      const p = (data.arg ?? {}) as { hex?: string; line?: string };
+      if (p.hex && /^#[0-9a-f]{6}$/i.test(p.hex)) {
+        this.setCustomColor(p.hex);
+      }
+      this.roamWalking = false;
+      this.running = false;
+      this.startAction('sit', 5.8);
+      this.say(p.line || 'Shh... blending in!', 2.2);
+      return;
+    }
+    if (cmd === 'reveal') {
+      const p = (data.arg ?? {}) as { line?: string };
+      this.customColorActive = false;
+      this.syncColorTargets();
+      this.colorMorphActive = true;
+      this.startAction('wave', 1.8);
+      this.softBody.addSquashVelocity(3.2);
+      this.sound.playGiggle();
+      this.say(p.line || 'Peekaboo! Found me?', 2.0);
       return;
     }
     if (cmd === 'roamJump') {
@@ -2346,15 +2462,23 @@ export class MossyEngine {
     let isWalking = false;
 
     if (carrying && this.press) {
-      const nx = clamp(this.press.target.x, -this.cameraRig.walkLimitX - 0.5, this.cameraRig.walkLimitX + 0.5);
-      const ny = clamp(this.press.target.y, 0, 2.2);
-      const nz = clamp(this.press.target.z, -1.8, 1.8);
-      this.vel.set(
-        clamp(((nx - this.pos.x) / dt) * 0.6, -12, 12),
-        clamp(((ny - this.pos.y) / dt) * 0.6, -10, 10),
-        clamp(((nz - this.pos.z) / dt) * 0.6, -12, 12),
-      );
-      this.pos.set(nx, ny, nz);
+      if (this.roamDragging) {
+        // Free-roam iframe drag: keep Mossy 100% centered in the box (ZERO clipping!) while host moves the iframe!
+        this.pos.x *= Math.exp(-10 * dt);
+        this.pos.y *= Math.exp(-10 * dt);
+        this.pos.z *= Math.exp(-10 * dt);
+        this.vel.set(0, 0, 0);
+      } else {
+        const nx = clamp(this.press.target.x, -this.cameraRig.walkLimitX - 0.5, this.cameraRig.walkLimitX + 0.5);
+        const ny = clamp(this.press.target.y, 0, 2.2);
+        const nz = clamp(this.press.target.z, -1.8, 1.8);
+        this.vel.set(
+          clamp(((nx - this.pos.x) / dt) * 0.6, -12, 12),
+          clamp(((ny - this.pos.y) / dt) * 0.6, -10, 10),
+          clamp(((nz - this.pos.z) / dt) * 0.6, -12, 12),
+        );
+        this.pos.set(nx, ny, nz);
+      }
     } else {
       let tx: number | null = null;
       let tz: number | null = null;
@@ -2472,6 +2596,11 @@ export class MossyEngine {
       this.faceYaw += turnErr * Math.min(1, dt * (this.act === 'idle' || sleeping ? 1.8 : 5.5));
     }
 
+    // Grounded in-place walking driven by mossy-roamer.js
+    if (this.roamWalking && !carrying && this.pos.y < 0.08) {
+      isWalking = true;
+    }
+
     // Evaluate blended animation pose
     const pose = this.anim.evaluate({
       action: this.act,
@@ -2580,8 +2709,24 @@ export class MossyEngine {
         Math.abs(this.curSkin.g - this.tgtSkin.g) +
         Math.abs(this.curSkin.b - this.tgtSkin.b);
       if (err < 0.004) {
-        this.applyPaletteAndSkin();
+        if (this.customColorActive) {
+          this.colorMorphActive = false;
+        } else {
+          this.applyPaletteAndSkin();
+        }
       }
+    }
+
+    // Self-adaptive website ambient lighting (matches bright white cards, warm gradients & dark sections)
+    if (this.envLightActive && this.isWidget) {
+      const kl = 1 - Math.exp(-3.5 * dt);
+      const t = this.envLightTarget;
+      this.envLightColor.setRGB(0.65 + t.r * 0.35, 0.65 + t.g * 0.35, 0.65 + t.b * 0.35);
+      this.studio.hemiLight.color.lerp(this.envLightColor, kl);
+      this.studio.hemiLight.intensity += ((0.42 + t.lum * 0.42) - this.studio.hemiLight.intensity) * kl;
+      this.studio.sunLight.intensity += ((1.52 + t.lum * 0.42) - this.studio.sunLight.intensity) * kl;
+      this.studio.rimLight.intensity += ((1.72 - t.lum * 0.52) - this.studio.rimLight.intensity) * kl;
+      this.studio.scene.environmentIntensity += ((0.78 + t.lum * 0.32) - this.studio.scene.environmentIntensity) * kl;
     }
 
     // Eye tracking toward pointer, toy ball, or curious glance
@@ -2633,7 +2778,13 @@ export class MossyEngine {
       this.pos.y + pose.bopY * 0.45 + stepLift - this.crouch,
       this.pos.z - Math.sin(this.faceYaw) * this.weightShift,
     );
-    this.pet.rotation.set(this.leanPitch, this.faceYaw + pose.twistY, this.softBody.tiltZ.value + this.weightShift * 0.45, 'YXZ');
+    this.pet.rotation.set(
+      this.leanPitch,
+      this.faceYaw + pose.twistY,
+      this.softBody.tiltZ.value + this.weightShift * 0.45 + (this.roamDragging ? this.roamDragTilt : 0),
+      'YXZ',
+    );
+    if (this.roamDragging) this.roamDragTilt *= Math.exp(-7.5 * dt);
 
     this.rig.scale.set(1 - sq * 0.42, 1 + sq, 1 - sq * 0.42);
     // Keep torso anchored cleanly above hips on landing compression (prevents legs collapsing inside belly!)
@@ -2877,27 +3028,49 @@ export class MossyEngine {
       } else {
         f.vel.set(0, 0, 0);
         const other = this.feet[1 - idx]!;
-        const err = Math.hypot(ideal.x - f.pos.x, ideal.z - f.pos.z);
-        const turned = Math.abs(wrapAngle(this.faceYaw - f.yaw));
-        if (!f.step && !other.step && (err > 0.24 || turned > 0.6 || f.pos.y > ankleY + 0.04)) {
-          f.step = { t: 0, from: f.pos.clone(), yaw: f.yaw };
-        }
-        if (f.step) {
-          const st = f.step;
-          st.t = Math.min(1, st.t + dt / (this.running ? 0.15 : isWalking ? 0.2 : 0.26));
-          const ease = st.t * st.t * (3 - 2 * st.t);
-          f.pos.lerpVectors(st.from, ideal, ease);
-          f.pos.y += Math.sin(Math.PI * st.t) * (this.running ? 0.30 : isWalking ? 0.22 : 0.12);
-          f.yaw = st.yaw + wrapAngle(this.faceYaw - st.yaw) * ease;
-          if (st.t >= 1) {
-            f.step = null;
-            f.pos.y = ankleY;
-            this.softBody.addSquashVelocity(-0.45);
-            this.sound.playFootstep(this.running ? 0.9 : 0.55);
+        if (this.roamWalking || (this.isWidget && this.running && !this.settings.autoBehavior)) {
+          // Real alternating treadmill footstep cycle while mossy-roamer moves the iframe horizontally across a ledge!
+          const freq = this.running ? 13.5 : 8.8;
+          const phase = this.simTime * freq + (idx === 0 ? 0 : Math.PI);
+          const swing = Math.max(0, Math.sin(phase));
+          const stride = Math.cos(phase) * (this.running ? 0.24 : 0.16);
+          f.pos.set(
+            this.pos.x + Math.cos(this.faceYaw) * spread * f.side + fw.x * (reach + stride),
+            ankleY + swing * (this.running ? 0.24 : 0.16),
+            this.pos.z - Math.sin(this.faceYaw) * spread * f.side + fw.z * (reach + stride),
+          );
+          f.yaw = this.faceYaw;
+          if (idx === 0) {
+            this.roamStepTimer -= dt;
+            if (this.roamStepTimer <= 0) {
+              this.roamStepTimer = this.running ? 0.23 : 0.35;
+              this.softBody.addSquashVelocity(-0.42);
+              this.sound.playFootstep(this.running ? 0.85 : 0.48);
+            }
           }
         } else {
-          // Grounded safety clamp ensures feet stay cleanly planted right after rapid falls/drags
-          f.pos.y = Math.min(f.pos.y, ankleY + 0.02);
+          const err = Math.hypot(ideal.x - f.pos.x, ideal.z - f.pos.z);
+          const turned = Math.abs(wrapAngle(this.faceYaw - f.yaw));
+          if (!f.step && !other.step && (err > 0.24 || turned > 0.6 || f.pos.y > ankleY + 0.04)) {
+            f.step = { t: 0, from: f.pos.clone(), yaw: f.yaw };
+          }
+          if (f.step) {
+            const st = f.step;
+            st.t = Math.min(1, st.t + dt / (this.running ? 0.15 : isWalking ? 0.2 : 0.26));
+            const ease = st.t * st.t * (3 - 2 * st.t);
+            f.pos.lerpVectors(st.from, ideal, ease);
+            f.pos.y += Math.sin(Math.PI * st.t) * (this.running ? 0.30 : isWalking ? 0.22 : 0.12);
+            f.yaw = st.yaw + wrapAngle(this.faceYaw - st.yaw) * ease;
+            if (st.t >= 1) {
+              f.step = null;
+              f.pos.y = ankleY;
+              this.softBody.addSquashVelocity(-0.45);
+              this.sound.playFootstep(this.running ? 0.9 : 0.55);
+            }
+          } else {
+            // Grounded safety clamp ensures feet stay cleanly planted right after rapid falls/drags
+            f.pos.y = Math.min(f.pos.y, ankleY + 0.02);
+          }
         }
       }
 

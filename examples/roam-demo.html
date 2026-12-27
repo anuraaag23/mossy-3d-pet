@@ -151,14 +151,13 @@
     </main>
 
     <div class="controls">
-      <button class="alt" onclick="MossyRoamer.hopRandom()">Hop Random</button>
-      <button onclick="MossyRoamer.goTo('#hero-title', 'wave')">Title</button>
-      <button onclick="MossyRoamer.goTo('#photo-1', 'sit')">Sit on Image</button>
+      <button class="alt" onclick="MossyRoamer.hopRandom()">Hop</button>
+      <button onclick="MossyRoamer.walkTo('#hero-title', 0.8)">Walk Title</button>
+      <button onclick="MossyRoamer.goTo('#photo-1', 'sit')">Image</button>
+      <button onclick="MossyRoamer.blendNow()">Blend In</button>
+      <button onclick="toggleChameleon(this)">Chameleon: ON</button>
       <button onclick="MossyRoamer.do('backflip')">Backflip</button>
       <button onclick="MossyRoamer.do('bubbles')">Bubbles</button>
-      <button onclick="MossyRoamer.do('party')">Party</button>
-      <button onclick="MossyRoamer.setColor('Sky')">Sky</button>
-      <button onclick="MossyRoamer.setColor('Berry')">Berry</button>
       <button onclick="MossyRoamer.setColor('Lime')">Lime</button>
       <button onclick="togglePause(this)">Pause</button>
     </div>
@@ -178,6 +177,12 @@
         isPaused = !isPaused;
         btn.textContent = isPaused ? 'Resume' : 'Pause';
         isPaused ? window.MossyRoamer?.pause() : window.MossyRoamer?.resume();
+      }
+      let camoOn = true;
+      function toggleChameleon(btn) {
+        camoOn = !camoOn;
+        btn.textContent = camoOn ? 'Chameleon: ON' : 'Chameleon: OFF';
+        window.MossyRoamer?.setChameleon(camoOn);
       }
     </script>
 
