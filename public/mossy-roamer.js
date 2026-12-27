@@ -90,7 +90,8 @@
   let curY = Math.max(16, window.innerHeight - BOX_H - 16);
   let currentPerch = null;
   let perchRatioX = 0.5;
-  let mode = 'idle'; // 'idle' | 'walk' | 'jump' | 'drag' | 'fall'
+  let mode = 'idle'; // 'idle' | 'walk' | 'jump' | 'drag' | 'fall' | 'hide'
+  let hideState = null; // { el, side: 'top' | 'left' | 'right', ratio }
   let paused = false;
   let destroyed = false;
   let chameleonEnabled = CHAMELEON_DEFAULT;
@@ -284,6 +285,177 @@
     return LANDING_ACTIONS[idx];
   };
 
+  const WALK_SPEED = 54;       // Natural cute toddler waddle speed matching 2 steps/sec (~25px stride)
+  const WALK_EDGE_SPEED = 68;  // Slightly brisker walk to ledge edge before jumping
+
+  const clearHideClip = () => {
+    hideState = null;
+    iframe.style.clipPath = 'none';
+    send('roamPeek', 'none');
+    hidePeekBubble();
+  };
+
+  // Host-level unclipped glass speech bubble used ONLY while Mossy is clipped behind a card!
+  const peekBubble = document.createElement('div');
+  peekBubble.style.cssText = [
+    'position:fixed',
+    'left:0',
+    'top:0',
+    'transform:translate(-50%, -100%)',
+    'padding:4px 10px',
+    'border-radius:999px',
+    'background:rgba(255,255,255,0.92)',
+    'color:#0f172a',
+    'font:600 11px/1.2 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif',
+    'box-shadow:0 6px 20px rgba(15,23,42,0.14)',
+    'border:1px solid rgba(15,23,42,0.08)',
+    'pointer-events:none',
+    'z-index:2147483001',
+    'white-space:nowrap',
+    'opacity:0',
+    'transition:opacity 200ms ease',
+  ].join(';');
+  document.body.appendChild(peekBubble);
+  let peekBubbleTimer = 0;
+
+  const hidePeekBubble = () => {
+    clearTimeout(peekBubbleTimer);
+    peekBubble.style.opacity = '0';
+  };
+
+  const showPeekBubble = (text, anchorX, anchorY) => {
+    peekBubble.textContent = text;
+    peekBubble.style.left = `${clamp(anchorX, 56, window.innerWidth - 56)}px`;
+    peekBubble.style.top = `${Math.max(28, anchorY)}px`;
+    peekBubble.style.opacity = '1';
+    clearTimeout(peekBubbleTimer);
+    peekBubbleTimer = window.setTimeout(hidePeekBubble, 2600);
+  };
+
+  /**
+   * Computes exact iframe clip-path so Mossy hides cleanly BEHIND a real card border
+   * (zero DOM reparenting, zero iframe reload!) showing half-face, eyes & gripping hands.
+   */
+  const applyHideTransformAndClip = (el, side, ratio, slideT = 1) => {
+    const r = el.getBoundingClientRect();
+    const ease = 1 - Math.pow(1 - slideT, 3);
+    if (side === 'top') {
+      const standY = r.top - BOX_H + FOOT_OFFSET;
+      // Slide down just enough so upper head, full wide eyes, nose tip & BOTH gripping hands rest ON the card border!
+      const hiddenDepth = Math.round(BOX_H * 0.16);
+      const y = standY + hiddenDepth * ease;
+      const x = clamp(r.left + r.width * ratio - SIZE / 2, r.left + 12 - SIZE / 2, r.right - 12 - SIZE / 2);
+      applyPos(x, y, true);
+      const clipBottom = Math.max(0, Math.round(y + BOX_H - r.top));
+      iframe.style.clipPath = clipBottom > 0 ? `inset(0px 0px ${clipBottom}px 0px)` : 'none';
+      if (peekBubble.style.opacity === '1') {
+        peekBubble.style.left = `${clamp(x + SIZE / 2, 56, window.innerWidth - 56)}px`;
+        peekBubble.style.top = `${Math.max(28, r.top - BOX_H * 0.56)}px`;
+      }
+    } else if (side === 'left') {
+      // Slide RIGHT slightly from outside the card so right eye, half-face & gripping hand peek clearly!
+      const slideIn = Math.round(SIZE * 0.12 * ease);
+      const x = r.left - SIZE * 0.68 + slideIn;
+      const y = clamp(r.top + r.height * ratio - BOX_H * 0.56, r.top - 24, r.bottom - BOX_H + 22);
+      applyPos(x, y, true);
+      const clipRight = Math.max(0, Math.round(x + SIZE - r.left));
+      iframe.style.clipPath = clipRight > 0 ? `inset(0px ${clipRight}px 0px 0px)` : 'none';
+      if (peekBubble.style.opacity === '1') {
+        peekBubble.style.left = `${clamp(r.left - 34, 56, window.innerWidth - 56)}px`;
+        peekBubble.style.top = `${Math.max(28, y + 26)}px`;
+      }
+    } else {
+      // Slide LEFT slightly from outside the card so left eye, half-face & gripping hand peek clearly!
+      const slideIn = Math.round(SIZE * 0.12 * ease);
+      const x = r.right - SIZE * 0.32 - slideIn;
+      const y = clamp(r.top + r.height * ratio - BOX_H * 0.56, r.top - 24, r.bottom - BOX_H + 22);
+      applyPos(x, y, true);
+      const clipLeft = Math.max(0, Math.round(r.right - x));
+      iframe.style.clipPath = clipLeft > 0 ? `inset(0px 0px 0px ${clipLeft}px)` : 'none';
+      if (peekBubble.style.opacity === '1') {
+        peekBubble.style.left = `${clamp(r.right + 34, 56, window.innerWidth - 56)}px`;
+        peekBubble.style.top = `${Math.max(28, y + 26)}px`;
+      }
+    }
+  };
+
+  /** Hide behind a card showing upper head, wide peeking eyes & gripping hands! */
+  const hideBehind = (target, side = 'top', ratio = 0.5, withCamo = true) => {
+    if (destroyed || mode === 'drag') return;
+    const el =
+      (typeof target === 'string' ? document.querySelector(target) : target) ||
+      currentPerch ||
+      getVisiblePerches().find((e) => e.matches('.card, .photo-card, img, .carousel, .slide.active')) ||
+      getVisiblePerches()[0];
+    if (!el) return;
+
+    stopMotion();
+    currentPerch = el;
+    perchRatioX = ratio;
+    mode = 'hide';
+    hideState = { el, side, ratio };
+    send('face', 0);
+    send('roamPeek', side);
+    if (withCamo && chameleonEnabled) {
+      const sample = syncEnvironmentLight(el, ratio);
+      const sat = Math.max(sample.r, sample.g, sample.b) - Math.min(sample.r, sample.g, sample.b);
+      const hex = sat < 18 && sample.lum > 0.85 ? '#dbe7ea' : sample.hex;
+      camouflaged = true;
+      lastChameleonAt = performance.now();
+      send('setCustomColor', hex);
+    } else if (!withCamo && camouflaged) {
+      camouflaged = false;
+      send('setColor', COLOR);
+    }
+    send('say', '');
+    const r = el.getBoundingClientRect();
+    applyHideTransformAndClip(el, side, ratio, 0.15);
+    const label = side === 'top' ? 'Shh... hiding!' : 'Peekaboo!';
+    const ax = side === 'top' ? r.left + r.width * ratio : side === 'left' ? r.left - 34 : r.right + 34;
+    const ay = side === 'top' ? r.top - BOX_H * 0.56 : r.top + r.height * ratio - BOX_H * 0.40;
+    showPeekBubble(label, ax, ay);
+
+    const t0 = performance.now();
+    const DUR = 0.42;
+    const step = (now) => {
+      if (destroyed || mode !== 'hide' || !hideState) return;
+      const t = Math.min(1, (now - t0) / 1000 / DUR);
+      applyHideTransformAndClip(el, side, ratio, t);
+      if (t < 1) {
+        animRaf = requestAnimationFrame(step);
+      }
+    };
+    animRaf = requestAnimationFrame(step);
+
+    clearTimeout(camoTimer);
+    camoTimer = window.setTimeout(() => {
+      if (!destroyed && mode === 'hide') popOutFromHide('Aha! Peekaboo!');
+    }, 4800 + Math.random() * 2000);
+  };
+
+  const popOutFromHide = (line = 'Peekaboo!') => {
+    if (mode !== 'hide' && !hideState) return;
+    stopMotion();
+    const el = hideState?.el || currentPerch;
+    const side = hideState?.side || 'top';
+    const ratio = hideState?.ratio ?? 0.5;
+    clearHideClip();
+    camouflaged = false;
+    mode = 'idle';
+    if (el) {
+      const r = el.getBoundingClientRect();
+      if (side === 'top') applyPos(r.left + r.width * ratio - SIZE / 2, r.top - BOX_H + FOOT_OFFSET);
+      else if (side === 'left') applyPos(r.left - SIZE * 0.65, r.top + r.height * ratio - BOX_H * 0.5, true);
+      else applyPos(r.right - SIZE * 0.35, r.top + r.height * ratio - BOX_H * 0.5, true);
+    }
+    send('reveal', { line });
+    if (side !== 'top') {
+      window.setTimeout(() => {
+        if (!destroyed && mode === 'idle' && el) launchJumpTo(el, 0.5, 'wave', line);
+      }, 260);
+    }
+  };
+
   const stopMotion = () => {
     if (animRaf) cancelAnimationFrame(animRaf);
     animRaf = 0;
@@ -291,17 +463,32 @@
     send('roamRun', false);
   };
 
-  // --- Grounded Horizontal Walk Physics (Zero Flying!) ---
-  const walkAlongSurface = (el, targetRatioX, speedPxPerSec, onDone) => {
+  // Smooth linear cruise speed with brief soft accel/decel ramps (zero mid-walk speed spike!)
+  const cruiseEase = (t, totalDist) => {
+    const r = Math.min(0.20, 14 / Math.max(28, totalDist));
+    if (t <= 0) return 0;
+    if (t >= 1) return 1;
+    const v = 1 / (1 - r);
+    if (t < r) return 0.5 * v * (t * t) / r;
+    if (t > 1 - r) {
+      const u = 1 - t;
+      return 1 - 0.5 * v * (u * u) / r;
+    }
+    return 0.5 * v * r + v * (t - r);
+  };
+
+  // --- Grounded Horizontal Walk Physics (Natural Speed, Zero Skating, Zero Flying!) ---
+  const walkAlongSurface = (el, targetRatioX, speedPxPerSec = WALK_SPEED, onDone) => {
     if (!el || destroyed) return;
     stopMotion();
-    if (camouflaged) reveal('Gotta move!');
+    if (mode === 'hide' || hideState) clearHideClip();
+    if (camouflaged) reveal('Gotta stroll!');
     mode = 'walk';
     currentPerch = el;
     const startX = curX;
     const dest = getPerchCoords(el, targetRatioX);
     const dx = dest.x - startX;
-    if (reducedMotion || Math.abs(dx) < 10) {
+    if (reducedMotion || Math.abs(dx) < 8) {
       perchRatioX = targetRatioX;
       applyPos(dest.x, dest.y);
       mode = 'idle';
@@ -312,7 +499,7 @@
 
     const dir = dx >= 0 ? 1 : -1;
     const dist = Math.abs(dx);
-    const duration = Math.max(0.28, dist / speedPxPerSec);
+    const duration = Math.max(0.45, dist / speedPxPerSec);
     const t0 = performance.now();
     send('face', dir);
     send('roamWalk', true);
@@ -320,8 +507,7 @@
     const step = (now) => {
       if (destroyed || mode !== 'walk') return;
       const t = Math.min(1, (now - t0) / 1000 / duration);
-      // Smooth acceleration + deceleration while feet walk flat on the exact surface edge
-      const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+      const ease = cruiseEase(t, dist);
       const liveDest = getPerchCoords(el, targetRatioX);
       const x = startX + (liveDest.x - startX) * ease;
       const rNow = el.getBoundingClientRect();
@@ -344,6 +530,7 @@
   const launchJumpTo = (el, targetRatioX, landingAction, sayLine) => {
     if (!el || destroyed) return;
     stopMotion();
+    if (mode === 'hide' || hideState) clearHideClip();
     if (camouflaged) reveal();
     mode = 'jump';
     currentPerch = el;
@@ -440,7 +627,7 @@
       (Math.abs(dest.y - curY) <= 18 && Math.abs(dest.x - curX) <= 180);
 
     if (reducedMotion || (sameSurface && landingAction !== 'backflip')) {
-      walkAlongSurface(el, targetRatioX, 125, () => {
+      walkAlongSurface(el, targetRatioX, WALK_SPEED, () => {
         const act = landingAction ? pickLandingAction(landingAction) : undefined;
         if (act) send(act);
         const customSay = sayLine || el.getAttribute('data-mossy-say');
@@ -450,14 +637,14 @@
       return;
     }
 
-    // Different ledge: first walk briskly to the nearest edge facing target, THEN jump!
+    // Different ledge: first walk at realistic pace to the nearest edge facing target, THEN jump!
     if (currentPerch && currentPerch !== el) {
       const rCur = currentPerch.getBoundingClientRect();
       const goingRight = dest.cx > curX + SIZE / 2;
       const edgeRatio = goingRight ? 0.86 : 0.14;
       const edgeX = rCur.left + rCur.width * edgeRatio - SIZE / 2;
       if (Math.abs(edgeX - curX) > 26 && Math.abs(rCur.top - (curY + BOX_H - FOOT_OFFSET)) < 24) {
-        walkAlongSurface(currentPerch, edgeRatio, 165, () => {
+        walkAlongSurface(currentPerch, edgeRatio, WALK_EDGE_SPEED, () => {
           launchJumpTo(el, targetRatioX, landingAction, sayLine);
         });
         return;
@@ -552,6 +739,7 @@
     if (!msg || !msg.mossyEvent) return;
     if (msg.mossyEvent === 'dragStart') {
       stopMotion();
+      if (hideState) clearHideClip();
       if (camouflaged) reveal();
       mode = 'drag';
       iframe.style.cursor = 'grabbing';
@@ -590,16 +778,24 @@
     if (paused || mode !== 'idle' || destroyed || isMobile()) return;
     if (camouflaged) return;
 
-    // 32% chance: stroll horizontally on the current ledge with real walking footsteps!
+    // 32% chance: stroll calmly at natural speed across the current ledge!
     if (currentPerch && Math.random() < 0.34) {
       const r = currentPerch.getBoundingClientRect();
       if (r.width > 160) {
         const nextRatio = perchRatioX > 0.5 ? 0.16 + Math.random() * 0.25 : 0.58 + Math.random() * 0.26;
-        walkAlongSurface(currentPerch, nextRatio, 105, () => {
+        walkAlongSurface(currentPerch, nextRatio, WALK_SPEED, () => {
           if (Math.random() < 0.4) maybeChameleonHide(currentPerch);
         });
         return;
       }
+    }
+
+    // 22% chance: hide behind the card peeking out with gripping hands!
+    if (currentPerch && Math.random() < 0.24) {
+      const sides = ['top', 'left', 'right'];
+      const side = sides[Math.floor(Math.random() * sides.length)];
+      hideBehind(currentPerch, side, side === 'top' ? 0.5 : 0.42, chameleonEnabled);
+      return;
     }
 
     // 18% chance: hide right here like a chameleon!
@@ -617,7 +813,12 @@
   };
 
   const syncScroll = () => {
-    if (!currentPerch || mode !== 'idle' || destroyed || isMobile()) return;
+    if (destroyed || isMobile()) return;
+    if (mode === 'hide' && hideState) {
+      applyHideTransformAndClip(hideState.el, hideState.side, hideState.ratio, 1);
+      return;
+    }
+    if (!currentPerch || mode !== 'idle') return;
     const r = currentPerch.getBoundingClientRect();
     if (r.top < 16 || r.top > window.innerHeight + 16) return;
     const p = getPerchCoords(currentPerch, perchRatioX);
@@ -663,8 +864,10 @@
     goTo,
     walkTo: (target, ratioX = 0.5) => {
       const el = typeof target === 'string' ? document.querySelector(target) : target;
-      if (el) walkAlongSurface(el, clamp(ratioX, 0.12, 0.88), 115);
+      if (el) walkAlongSurface(el, clamp(ratioX, 0.12, 0.88), WALK_SPEED);
     },
+    hideBehind,
+    popOut: popOutFromHide,
     hopRandom: () => {
       const candidates = getVisiblePerches();
       if (!candidates.length) return;
@@ -701,10 +904,12 @@
       destroyed = true;
       clearTimeout(autoTimer);
       clearTimeout(camoTimer);
+      clearTimeout(peekBubbleTimer);
       stopMotion();
       window.removeEventListener('scroll', syncScroll);
       window.removeEventListener('resize', syncScroll);
       document.removeEventListener('pointerenter', onHover, true);
+      peekBubble.remove();
       iframe.remove();
       delete window.MossyRoamer;
     },

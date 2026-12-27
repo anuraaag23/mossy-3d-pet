@@ -49,6 +49,7 @@ export interface EvalPoseContext {
   jumpPhase?: JumpPhase;
   jumpProgress?: number;
   verticalVel?: number;
+  peekBehind?: 'none' | 'top' | 'left' | 'right';
   needs: NeedsState;
   dt: number;
 }
@@ -111,19 +112,19 @@ export class AnimationStateMachine {
     target.headTiltZ = Math.sin(T * 0.85) * 0.04;
     target.headNod = Math.sin(T * 1.2) * 0.025;
 
-    // Locomotion layering
+    // Locomotion layering (calm, natural toddler-like waddle synced 1:1 to real footstep stride)
     if (ctx.walking || ctx.running) {
-      const freq = ctx.running ? 13.5 : 8.8;
+      const freq = ctx.running ? 11.2 : 6.0;
       const s = Math.sin(T * freq);
       const bob = Math.abs(s);
-      target.bopY = bob * (ctx.running ? 0.22 : 0.11);
-      target.leanZ = s * (ctx.running ? 0.11 : 0.07);
-      target.leanX = ctx.running ? 0.22 : 0.11;
-      target.twistY = s * (ctx.running ? 0.16 : 0.08);
-      target.handTargetL = [-1.28, -0.68 + Math.abs(s) * 0.08, 0.26 - s * (ctx.running ? 0.62 : 0.34)];
-      target.handTargetR = [1.28, -0.68 + Math.abs(s) * 0.08, 0.26 + s * (ctx.running ? 0.62 : 0.34)];
-      target.handCurlL = ctx.running ? 0.72 : 0.42;
-      target.handCurlR = ctx.running ? 0.72 : 0.42;
+      target.bopY = bob * (ctx.running ? 0.20 : 0.09);
+      target.leanZ = s * (ctx.running ? 0.10 : 0.065);
+      target.leanX = ctx.running ? 0.19 : 0.08;
+      target.twistY = s * (ctx.running ? 0.14 : 0.07);
+      target.handTargetL = [-1.24, -0.70 + Math.abs(s) * 0.06, 0.28 - s * (ctx.running ? 0.56 : 0.28)];
+      target.handTargetR = [1.24, -0.70 + Math.abs(s) * 0.06, 0.28 + s * (ctx.running ? 0.56 : 0.28)];
+      target.handCurlL = ctx.running ? 0.72 : 0.48;
+      target.handCurlR = ctx.running ? 0.72 : 0.48;
       if (ctx.running) {
         target.mouthOpen = 0.68;
         target.browLift = 0.2;
@@ -626,6 +627,47 @@ export class AnimationStateMachine {
 
     if (ctx.talking && a !== 'sleep') {
       target.mouthOpen = Math.max(target.mouthOpen * 0.4, 0.2 + Math.abs(Math.sin(T * 15)) * 0.55);
+    }
+
+    // Adorable hide-and-peek pose: hands gripping the card edge, wide curious eyes & upper head peeking out!
+    const peek = ctx.peekBehind ?? 'none';
+    if (peek === 'top') {
+      target.crouch = 0.04;
+      target.leanX = 0.06;
+      target.headNod = 0.04;
+      target.headTiltZ = Math.sin(T * 1.45) * 0.07;
+      target.browLift = 0.28 + Math.sin(T * 2.1) * 0.04;
+      target.browAngle = 0.08;
+      target.pupilScale = 1.20;
+      target.lidUpper = -0.06;
+      target.lidLower = 0.08;
+      target.mouthOpen = 0.18;
+      target.mouthSmile = 0.85;
+      // Both chubby hands visibly gripping right along the top edge below Mossy's eyes & nose tip!
+      target.handTargetL = [-0.74, 0.08 + Math.sin(T * 2.2) * 0.015, 1.05];
+      target.handTargetR = [0.74, 0.08 + Math.sin(T * 2.2 + 0.8) * 0.015, 1.05];
+      target.handCurlL = 0.62;
+      target.handCurlR = 0.62;
+    } else if (peek === 'left' || peek === 'right') {
+      const s = peek === 'left' ? -1 : 1;
+      target.crouch = 0.05;
+      target.headTiltZ = s * 0.20 + Math.sin(T * 1.5) * 0.04;
+      target.twistY = s * 0.18;
+      target.browLift = 0.26;
+      target.pupilScale = 1.18;
+      target.lidUpper = -0.04;
+      target.mouthOpen = 0.22;
+      target.mouthSmile = 0.90;
+      // Hand on the card's vertical side edge grips the corner while peeking out!
+      if (peek === 'left') {
+        target.handTargetR = [0.82, 0.12 + Math.sin(T * 2.0) * 0.02, 0.96];
+        target.handCurlR = 0.56;
+        target.handTargetL = [-1.02, -0.72, 0.44];
+      } else {
+        target.handTargetL = [-0.82, 0.12 + Math.sin(T * 2.0) * 0.02, 0.96];
+        target.handCurlL = 0.56;
+        target.handTargetR = [1.02, -0.72, 0.44];
+      }
     }
 
     // Autonomous blinking

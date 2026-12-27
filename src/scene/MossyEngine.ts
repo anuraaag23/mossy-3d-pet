@@ -247,6 +247,7 @@ export class MossyEngine {
   private readonly isWidget: boolean;
   private roamFacing: -1 | 0 | 1 = 0;
   private roamWalking = false;
+  private roamPeek: 'none' | 'top' | 'left' | 'right' = 'none';
   private roamDragging = false;
   private roamDragTilt = 0;
   private roamDragLastSX = 0;
@@ -1401,6 +1402,12 @@ export class MossyEngine {
 
   private say(text: string, sec?: number): void {
     const clean = String(text).slice(0, 160);
+    if (!clean) {
+      this.speech = null;
+      this.speechUntil = 0;
+      this.talkUntil = 0;
+      return;
+    }
     this.speech = clean;
     this.speechUntil = this.simTime + (sec ?? 2.2 + clean.length * 0.048);
     this.talkUntil = this.simTime + Math.min(2.1, clean.length * 0.042);
@@ -2190,13 +2197,35 @@ export class MossyEngine {
 
   private handleMessage = (e: MessageEvent): void => {
     const data = e.data as {
-      petCmd?: keyof MossyCommandApi | 'face' | 'roamWalk' | 'roamRun' | 'roamJump' | 'setCustomColor' | 'envLight' | 'hide' | 'reveal';
+      petCmd?:
+        | keyof MossyCommandApi
+        | 'face'
+        | 'roamWalk'
+        | 'roamRun'
+        | 'roamJump'
+        | 'roamPeek'
+        | 'setCustomColor'
+        | 'envLight'
+        | 'hide'
+        | 'reveal';
       arg?: unknown;
     } | null;
     if (e.source !== window.parent || !data?.petCmd) return;
     const cmd = data.petCmd;
     if (cmd === 'face') {
       if (data.arg === -1 || data.arg === 0 || data.arg === 1) this.roamFacing = data.arg;
+      return;
+    }
+    if (cmd === 'roamPeek') {
+      const p = data.arg;
+      if (p === 'top' || p === 'left' || p === 'right' || p === 'none') {
+        this.roamPeek = p;
+        if (p !== 'none') {
+          this.roamWalking = false;
+          this.running = false;
+          this.startAction('idle', 0);
+        }
+      }
       return;
     }
     if (cmd === 'roamWalk') {
@@ -2245,6 +2274,7 @@ export class MossyEngine {
     }
     if (cmd === 'reveal') {
       const p = (data.arg ?? {}) as { line?: string };
+      this.roamPeek = 'none';
       this.customColorActive = false;
       this.syncColorTargets();
       this.colorMorphActive = true;
@@ -2617,6 +2647,7 @@ export class MossyEngine {
       jumpPhase: this.jumpPhysics.activePhase,
       jumpProgress: this.jumpPhysics.phaseProgress,
       verticalVel: this.vel.y,
+      peekBehind: this.roamPeek,
       needs: this.needs,
       dt,
     });
@@ -3029,23 +3060,23 @@ export class MossyEngine {
         f.vel.set(0, 0, 0);
         const other = this.feet[1 - idx]!;
         if (this.roamWalking || (this.isWidget && this.running && !this.settings.autoBehavior)) {
-          // Real alternating treadmill footstep cycle while mossy-roamer moves the iframe horizontally across a ledge!
-          const freq = this.running ? 13.5 : 8.8;
+          // Real alternating treadmill footstep cycle matched to natural walking speed (~2 steps/sec!)
+          const freq = this.running ? 11.2 : 6.0;
           const phase = this.simTime * freq + (idx === 0 ? 0 : Math.PI);
           const swing = Math.max(0, Math.sin(phase));
-          const stride = Math.cos(phase) * (this.running ? 0.24 : 0.16);
+          const stride = Math.cos(phase) * (this.running ? 0.22 : 0.14);
           f.pos.set(
             this.pos.x + Math.cos(this.faceYaw) * spread * f.side + fw.x * (reach + stride),
-            ankleY + swing * (this.running ? 0.24 : 0.16),
+            ankleY + swing * (this.running ? 0.22 : 0.13),
             this.pos.z - Math.sin(this.faceYaw) * spread * f.side + fw.z * (reach + stride),
           );
           f.yaw = this.faceYaw;
           if (idx === 0) {
             this.roamStepTimer -= dt;
             if (this.roamStepTimer <= 0) {
-              this.roamStepTimer = this.running ? 0.23 : 0.35;
-              this.softBody.addSquashVelocity(-0.42);
-              this.sound.playFootstep(this.running ? 0.85 : 0.48);
+              this.roamStepTimer = this.running ? 0.28 : 0.52;
+              this.softBody.addSquashVelocity(-0.34);
+              this.sound.playFootstep(this.running ? 0.8 : 0.42);
             }
           }
         } else {
