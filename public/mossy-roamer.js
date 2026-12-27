@@ -19,22 +19,37 @@
   const scriptEl = document.currentScript;
   const ds = (scriptEl && scriptEl.dataset) || {};
   const BASE_URL = (ds.mossySrc || 'http://localhost:5173/').replace(/\/+$/, '') + '/';
-  const SIZE = Math.max(100, Math.min(280, Number(ds.size) || 148));
-  const BOX_H = Math.round(SIZE * 1.08);
-  // Spacious transparent WebGL frame so arms, backflips, confetti, bubbles & dust puffs are NEVER cut!
-  const FRAME_W = Math.round(SIZE * 1.72);
-  const FRAME_H = Math.round(SIZE * 1.72);
+  const FRAME_MULT = 1.92;
+  const ZOOM = Math.max(1.05, Number(ds.zoom) || 1.35);
+  const CUSTOM_FOOT_OFFSET = ds.footOffset ? Number(ds.footOffset) : 0;
+  const computeMetrics = (px) => {
+    const s = Math.max(96, Math.min(280, Math.round(Number(px) || 148)));
+    const boxH = Math.round(s * 1.08);
+    const fw = Math.round(s * FRAME_MULT);
+    const fh = Math.round(s * FRAME_MULT);
+    const effZoom = Math.min(3.55, ZOOM * (fh / boxH));
+    // Exact perspective floor projection matching StudioScene (fov=28°, baseDist=9.5, lookY=-0.14, floorY=-1.62)
+    const visibleH = 2 * 9.5 * effZoom * Math.tan((14 * Math.PI) / 180);
+    const floorFrac = Math.max(0.25, Math.min(0.45, 0.5 - 1.475 / visibleH));
+    const footOff = CUSTOM_FOOT_OFFSET ? Math.round(CUSTOM_FOOT_OFFSET * (fh / Math.round(148 * 1.72))) : Math.round(fh * floorFrac);
+    return { size: s, boxH, fw, fh, effZoom: effZoom.toFixed(3), footOff };
+  };
+  const initM = computeMetrics(ds.size || 148);
+  let SIZE = initM.size;
+  let BOX_H = initM.boxH;
+  // Spacious transparent WebGL frame so Santa cap, arms, backflips, confetti, bubbles & full cast shadow are NEVER cut!
+  let FRAME_W = initM.fw;
+  let FRAME_H = initM.fh;
   const COLOR = ds.color || 'Lime';
   const SKIN = ds.skin || 'Match';
   const OUTFIT = ds.outfit || 'none';
   const QUALITY = ds.quality || 'eco';
   const DENSITY = ds.density || '0.65';
-  const ZOOM = ds.zoom || '1.35';
-  const EFFECTIVE_ZOOM = (Number(ZOOM) * (FRAME_H / BOX_H)).toFixed(3);
+  let EFFECTIVE_ZOOM = initM.effZoom;
   const THEME = ds.theme || 'light';
   const SELECTOR = ds.perch || 'h1, h2, h3, img, .card, .slide.active, [data-mossy-perch]';
   const INTERVAL_MS = Math.max(4500, Number(ds.interval) || 6800);
-  const FOOT_OFFSET = Number(ds.footOffset) || Math.round(FRAME_H * 0.355);
+  let FOOT_OFFSET = initM.footOff;
   const CHAMELEON_DEFAULT = ds.chameleon !== '0' && ds.chameleon !== 'false';
   const ORIGIN = (() => {
     try {
@@ -112,7 +127,12 @@
   let destroyed = false;
   let chameleonEnabled = CHAMELEON_DEFAULT;
   let currentColor = COLOR;
+  let currentOutfit = OUTFIT;
   let camouflaged = false;
+  const getHatLift = () =>
+    currentOutfit === 'santahat' || currentOutfit === 'partyhat' || currentOutfit === 'beanie' || currentOutfit === 'winter'
+      ? 0.14
+      : 0;
   let camoTimer = 0;
   let lastChameleonAt = 0;
   let animRaf = 0;
@@ -145,9 +165,11 @@
       curX = clamp(x, -FRAME_W * 0.55, window.innerWidth - FRAME_W * 0.45);
       curY = clamp(y, -FRAME_H * 0.45, window.innerHeight - FRAME_H * 0.45);
     } else {
-      // Keep visible pet body inside viewport while letting transparent FX padding extend freely!
+      // Keep visible pet body AND tall hats inside viewport while letting transparent shadow/FX padding extend freely!
+      const headClear = Math.round(SIZE * (0.76 + getHatLift()));
+      const minTopY = -(FRAME_H - FOOT_OFFSET - headClear - 6);
       curX = clamp(x, -padX + 4, window.innerWidth - FRAME_W + padX - 4);
-      curY = clamp(y, -Math.round(FRAME_H * 0.28), window.innerHeight - FRAME_H + FOOT_OFFSET - 6);
+      curY = clamp(y, minTopY, window.innerHeight - FRAME_H + FOOT_OFFSET - 6);
     }
     iframe.style.transform = `translate3d(${curX.toFixed(1)}px, ${curY.toFixed(1)}px, 0)`;
     if (!bubbleAnchorOverride && peekBubble && peekBubble.style.opacity === '1') {
@@ -424,7 +446,10 @@
     'border:1px solid rgba(255,255,255,0.68)',
     'pointer-events:none',
     'z-index:2147483001',
-    'white-space:nowrap',
+    'max-width:min(260px, calc(100vw - 24px))',
+    'text-align:center',
+    'white-space:normal',
+    'overflow-wrap:break-word',
     'opacity:0',
     'transition:opacity 180ms ease,transform 80ms linear',
   ].join(';');
@@ -432,10 +457,15 @@
   let peekBubbleTimer = 0;
 
   const syncBubblePos = () => {
+    const hatLift = getHatLift();
     const baseX = bubbleAnchorOverride ? bubbleAnchorOverride.x : curX + FRAME_W / 2;
-    const baseY = bubbleAnchorOverride ? bubbleAnchorOverride.y : curY + FRAME_H - FOOT_OFFSET - Math.round(SIZE * 0.68);
-    peekBubble.style.left = `${clamp(baseX + bubbleOffsetX, 64, window.innerWidth - 64)}px`;
-    peekBubble.style.top = `${Math.max(28, baseY + bubbleOffsetY)}px`;
+    const baseY = bubbleAnchorOverride
+      ? bubbleAnchorOverride.y
+      : curY + FRAME_H - FOOT_OFFSET - Math.round(SIZE * (0.62 + hatLift * 0.85));
+    const halfW = Math.max(40, Math.ceil((peekBubble.offsetWidth || 96) / 2));
+    const h = Math.max(28, Math.ceil(peekBubble.offsetHeight || 28));
+    peekBubble.style.left = `${clamp(baseX + bubbleOffsetX, halfW + 10, window.innerWidth - halfW - 10)}px`;
+    peekBubble.style.top = `${clamp(baseY + bubbleOffsetY, h + 12, window.innerHeight - 14)}px`;
     peekBubble.style.transform = `translate(-50%, -100%) rotate(${bubbleTiltDeg.toFixed(1)}deg) scale(${bubbleScale.toFixed(2)})`;
   };
 
@@ -516,7 +546,10 @@
       const clipBottom = Math.max(0, Math.round(y + FRAME_H - r.top));
       iframe.style.clipPath = clipBottom > 0 ? `inset(0px 0px ${clipBottom}px 0px)` : 'none';
       if (bubbleAnchorOverride) {
-        bubbleAnchorOverride = { x: clamp(x + FRAME_W / 2, 64, window.innerWidth - 64), y: Math.max(28, r.top - SIZE * 0.62) };
+        bubbleAnchorOverride = {
+          x: clamp(x + FRAME_W / 2, 64, window.innerWidth - 64),
+          y: Math.max(36, r.top - Math.round(SIZE * (0.64 + getHatLift()))),
+        };
         if (peekBubble.style.opacity === '1') syncBubblePos();
       }
     } else if (side === 'left') {
@@ -584,7 +617,10 @@
     if (Math.random() < 0.72 || side !== undefined) {
       const label = chosenSide === 'top' ? 'Shh... hiding!' : 'Peekaboo!';
       const ax = chosenSide === 'top' ? r.left + r.width * ratio : chosenSide === 'left' ? r.left - 34 : r.right + 34;
-      const ay = chosenSide === 'top' ? r.top - SIZE * 0.62 : r.top + r.height * ratio - SIZE * 0.46;
+      const ay =
+        chosenSide === 'top'
+          ? r.top - Math.round(SIZE * (0.64 + getHatLift()))
+          : r.top + r.height * ratio - Math.round(SIZE * (0.48 + getHatLift() * 0.5));
       showPeekBubble(label, ax, ay, 2100, chosenSide === 'left' ? -9 : chosenSide === 'right' ? 9 : 0);
     }
 
@@ -1520,7 +1556,35 @@
       camouflaged = false;
       send('setSkinTone', name);
     },
-    setOutfit: (id) => send('setOutfit', id),
+    setOutfit: (id) => {
+      currentOutfit = id;
+      send('setOutfit', id);
+      if (peekBubble && peekBubble.style.opacity === '1') syncBubblePos();
+    },
+    setSize: (nextPx) => {
+      const m = computeMetrics(nextPx);
+      const anchorCx = curX + FRAME_W / 2;
+      const anchorFootY = curY + FRAME_H - FOOT_OFFSET;
+      SIZE = m.size;
+      BOX_H = m.boxH;
+      FRAME_W = m.fw;
+      FRAME_H = m.fh;
+      FOOT_OFFSET = m.footOff;
+      EFFECTIVE_ZOOM = m.effZoom;
+      iframe.style.width = `${FRAME_W}px`;
+      iframe.style.height = `${FRAME_H}px`;
+      send('setZoom', Number(EFFECTIVE_ZOOM));
+      if (mode === 'hide' && hideState) {
+        applyHideTransformAndClip(hideState.el, hideState.side, hideState.ratio, 1);
+      } else {
+        applyPos(anchorCx - FRAME_W / 2, anchorFootY - (FRAME_H - FOOT_OFFSET));
+      }
+      if (peekBubble && peekBubble.style.opacity === '1') syncBubblePos();
+      return SIZE;
+    },
+    get size() {
+      return SIZE;
+    },
     syncBg: () => {
       const sample = hideState
         ? syncEnvironmentLight(

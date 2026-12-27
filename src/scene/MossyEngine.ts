@@ -2119,7 +2119,7 @@ export class MossyEngine {
     if (this.pointers.size > 1) {
       const pts = [...this.pointers.values()];
       const d = Math.hypot(pts[0]![0] - pts[1]![0], pts[0]![1] - pts[1]![1]);
-      if (this.pinchDist > 0) this.cameraRig.adjustZoom(this.pinchDist / d);
+      if (!this.isWidget && this.pinchDist > 0) this.cameraRig.adjustZoom(this.pinchDist / d);
       this.pinchDist = d;
       return;
     }
@@ -2379,6 +2379,8 @@ export class MossyEngine {
   }
 
   private handleWheel = (e: WheelEvent): void => {
+    // Never zoom camera inside a fixed transparent widget iframe (clips hat, feet & shadow); let host page scroll instead!
+    if (this.isWidget) return;
     e.preventDefault();
     this.cameraRig.adjustZoom(1 + e.deltaY * 0.001);
   };
@@ -2395,6 +2397,7 @@ export class MossyEngine {
         | 'roamGrab'
         | 'roamFall'
         | 'setCustomColor'
+        | 'setZoom'
         | 'envLight'
         | 'hide'
         | 'reveal';
@@ -2473,6 +2476,11 @@ export class MossyEngine {
         this.roamWalking = false;
         if (this.act === 'walk') this.startAction('idle', 0);
       }
+      return;
+    }
+    if (cmd === 'setZoom') {
+      const z = Number(data.arg);
+      if (Number.isFinite(z)) this.cameraRig.setInitialZoom(z);
       return;
     }
     if (cmd === 'setCustomColor') {
@@ -3680,7 +3688,14 @@ export class MossyEngine {
           : this.roamPeek === 'right'
             ? 10
             : clamp(this.softBody.tiltZ.value * 24, -8, 8);
-      const bubbleAnchor = this.projectToScreen(new THREE.Vector3(this.pos.x, this.pos.y + 1.88, this.pos.z));
+      const hasTallHat =
+        this.outfit === 'santahat' ||
+        this.outfit === 'partyhat' ||
+        this.outfit === 'beanie' ||
+        this.outfit === 'winter';
+      const bubbleAnchor = this.projectToScreen(
+        new THREE.Vector3(this.pos.x, this.pos.y + (hasTallHat ? 2.42 : 2.02), this.pos.z),
+      );
       const bubbleYOffset = this.hostBubble && isFlippingNow ? (1 - flipCos) * -8 + jumpLiftY : jumpLiftY + (isFlippingNow ? Math.abs(1 - flipCos) * 24 : 0);
 
       if (this.hostBubble && window.parent !== window) {

@@ -85,7 +85,7 @@ export function parseEmbedConfig(search: string, hash: string): EmbedConfig {
   const rawZoom = params.get('zoom');
   if (rawZoom !== null && rawZoom.trim() !== '') {
     const parsedZoom = Number(rawZoom);
-    if (Number.isFinite(parsedZoom)) cfg.zoom = clamp(parsedZoom, 0.65, 2.65);
+    if (Number.isFinite(parsedZoom)) cfg.zoom = clamp(parsedZoom, 0.65, 3.6);
   }
 
   const rawHostBubble = params.get('hostBubble')?.trim().toLowerCase();

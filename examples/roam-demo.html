@@ -365,6 +365,27 @@
         box-shadow: 0 0 0 2.5px var(--chip-active-bg), 0 4px 12px rgba(15, 23, 42, 0.28);
       }
 
+      .size-row {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+
+      .size-slider {
+        flex: 1;
+        accent-color: #16a34a;
+        cursor: pointer;
+      }
+
+      .size-val {
+        min-width: 46px;
+        text-align: right;
+        font-size: 12px;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+        color: var(--fg);
+      }
+
       @media (max-width: 780px) {
         .controls {
           max-width: calc(100vw - 16px);
@@ -439,6 +460,13 @@
       <div class="style-row">
         <div class="style-label">Skin Tone</div>
         <div class="swatch-row" id="skin-list"></div>
+      </div>
+      <div class="style-row">
+        <div class="style-label">Pet Size</div>
+        <div class="size-row">
+          <input id="size-slider" class="size-slider" type="range" min="96" max="260" step="2" value="148" aria-label="Mossy size" oninput="changeSize(this.value)" />
+          <span id="size-val" class="size-val">148 px</span>
+        </div>
       </div>
     </div>
 
@@ -623,6 +651,12 @@
           setStylePopoverOpen(false);
         }
       });
+
+      function changeSize(val) {
+        const px = Math.max(96, Math.min(260, Number(val) || 148));
+        document.getElementById('size-val').textContent = `${px} px`;
+        window.MossyRoamer?.setSize(px);
+      }
 
       function switchPage(key) {
         const p = PAGES[key];

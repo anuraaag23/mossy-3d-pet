@@ -32,11 +32,11 @@ export const Hud: React.FC<HudProps> = ({
 
   const isCompactWidget = hud.isWidget && window.innerWidth <= 200;
   const clampedX = hud.isWidget
-    ? Math.max(72, Math.min(window.innerWidth - 72, hud.speechScreenX))
-    : Math.max(150, Math.min(window.innerWidth - 260, hud.speechScreenX));
+    ? Math.max(82, Math.min(window.innerWidth - 82, hud.speechScreenX))
+    : Math.max(132, Math.min(window.innerWidth - 132, hud.speechScreenX));
   const clampedY = hud.isWidget
-    ? Math.max(48, Math.min(window.innerHeight - 28, hud.speechScreenY))
-    : Math.max(96, Math.min(window.innerHeight - 140, hud.speechScreenY));
+    ? Math.max(52, Math.min(window.innerHeight - 28, hud.speechScreenY))
+    : Math.max(108, Math.min(window.innerHeight - 140, hud.speechScreenY));
 
   return (
     <>
