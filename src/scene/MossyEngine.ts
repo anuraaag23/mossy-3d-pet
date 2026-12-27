@@ -1877,9 +1877,9 @@ export class MossyEngine {
       }
       return true;
     }
-    this.troubleTimestamps = this.troubleTimestamps.filter((t) => this.simTime - t < 4.0);
+    this.troubleTimestamps = this.troubleTimestamps.filter((t) => this.simTime - t < 3.2);
     this.troubleTimestamps.push(this.simTime);
-    if (this.troubleTimestamps.length >= 4) {
+    if (this.troubleTimestamps.length >= 7) {
       this.troubleTimestamps = [];
       this.userPlayUntil = 0;
       if (this.isWidget && window.parent !== window) {
@@ -2159,12 +2159,13 @@ export class MossyEngine {
     }
 
     const totalDrag = Math.hypot(e.clientX - p.sx, e.clientY - p.sy);
-    if (p.mode !== 'carry' && totalDrag > (this.isWidget ? 8 : 16)) {
+    const dragHeldSec = this.simTime - p.startTime;
+    if (p.mode !== 'carry' && (totalDrag > (this.isWidget ? 14 : 18) && (totalDrag > 24 || dragHeldSec > 0.08))) {
       p.mode = 'carry';
       this.wake(true);
       this.startAction('idle', 0);
       this.sound.playSurprised();
-      this.say(this.isWidget ? 'Wheee!' : 'Whoa, I am flying!', 1.5);
+      if (Math.random() < 0.55) this.say(this.isWidget ? 'Wheee!' : 'Whoa, I am flying!', 1.4);
       if (this.isWidget && window.parent !== window) {
         this.roamDragging = true;
         this.roamDragLastSX = e.screenX;
@@ -2227,7 +2228,16 @@ export class MossyEngine {
         this.roamDragTilt = 0;
         window.parent.postMessage({ mossyEvent: 'dragEnd', sx: e.screenX, sy: e.screenY }, '*');
       }
-      if (p.shake > 4) {
+      // Prevent accidental velocity slingshots from small/quick drag-clicks in standalone view
+      const dragDist = Math.hypot(e.clientX - p.sx, e.clientY - p.sy);
+      if (dragDist < 28) {
+        this.vel.set(0, 0, 0);
+      } else {
+        this.vel.x = clamp(this.vel.x, -3.5, 3.5);
+        this.vel.z = clamp(this.vel.z, -3.0, 3.0);
+        this.vel.y = clamp(this.vel.y, -4.0, 4.5);
+      }
+      if (p.shake > 5) {
         this.registerTrouble('shake');
         this.startAction('dizzy', 3.0);
         this.need('love', -0.04);
@@ -2543,10 +2553,23 @@ export class MossyEngine {
     }
   };
 
+  private resetPointerState = (): void => {
+    if (this.roamDragging && window.parent !== window) {
+      this.roamDragging = false;
+      this.roamDragTilt = 0;
+      window.parent.postMessage({ mossyEvent: 'dragEnd' }, '*');
+    }
+    this.pointers.clear();
+    this.press = null;
+    this.pinchDist = 0;
+  };
+
   private bindEvents(): void {
     this.canvas.addEventListener('contextmenu', this.handleContextMenu);
     this.canvas.addEventListener('pointerdown', this.handlePointerDown);
     this.canvas.addEventListener('pointerleave', this.handlePointerLeave);
+    this.canvas.addEventListener('lostpointercapture', this.resetPointerState);
+    window.addEventListener('blur', this.resetPointerState);
     window.addEventListener('pointermove', this.handlePointerMove);
     window.addEventListener('pointerup', this.handlePointerUp);
     window.addEventListener('pointercancel', this.handlePointerUp);
@@ -2664,11 +2687,11 @@ export class MossyEngine {
       }
     }
 
-    // Sneeze peak trigger
+    // Sneeze peak trigger (never kick Mossy off-center inside transparent roamer iframe!)
     if (this.act === 'sneeze' && this.simTime - this.actStart >= 0.68 && !this.sneezedThisAct) {
       this.sneezedThisAct = true;
       this.softBody.addSquashVelocity(-5.8);
-      this.vel.z -= 2.0;
+      if (!this.isWidget) this.vel.z -= 1.2;
       this.emitFx('✦', '#9fdc6a', 5);
       this.say('Ah-CHOO!', 1.3);
     }
@@ -2773,8 +2796,11 @@ export class MossyEngine {
         carrying: false,
       });
       if (this.isWidget && !this.settings.autoBehavior) {
-        this.pos.x = clamp(this.pos.x + this.vel.x * dt, -0.10, 0.10);
-        this.pos.z = clamp(this.pos.z + this.vel.z * dt, -0.15, 0.15);
+        // Keep roamer centered cleanly inside its transparent frame — host script controls world XY position!
+        this.vel.x = 0;
+        this.vel.z = 0;
+        this.pos.x *= Math.exp(-10 * dt);
+        this.pos.z *= Math.exp(-10 * dt);
       } else {
         this.pos.x = clamp(this.pos.x + this.vel.x * dt, -this.cameraRig.walkLimitX - 0.5, this.cameraRig.walkLimitX + 0.5);
         this.pos.z = clamp(this.pos.z + this.vel.z * dt, -1.8, 1.8);
@@ -3687,6 +3713,8 @@ export class MossyEngine {
     this.canvas.removeEventListener('contextmenu', this.handleContextMenu);
     this.canvas.removeEventListener('pointerdown', this.handlePointerDown);
     this.canvas.removeEventListener('pointerleave', this.handlePointerLeave);
+    this.canvas.removeEventListener('lostpointercapture', this.resetPointerState);
+    window.removeEventListener('blur', this.resetPointerState);
     window.removeEventListener('pointermove', this.handlePointerMove);
     window.removeEventListener('pointerup', this.handlePointerUp);
     window.removeEventListener('pointercancel', this.handlePointerUp);

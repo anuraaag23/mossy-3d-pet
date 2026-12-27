@@ -122,6 +122,7 @@
   let lastActionIdx = -1;
   let dragStartSX = 0;
   let dragStartSY = 0;
+  let dragStartT = 0;
   let dragOriginX = 0;
   let dragOriginY = 0;
   let dragLastT = 0;
@@ -986,8 +987,8 @@
     mode = 'fall';
     let x = curX;
     let y = curY;
-    let curVx = clamp(vx, -900, 900);
-    let curVy = clamp(vy, -750, 900);
+    let curVx = clamp(vx, -420, 420);
+    let curVy = clamp(vy, -360, 460);
     const GRAVITY = 2100;
     const floorY = window.innerHeight - FRAME_H + FOOT_OFFSET - 8;
     const padX = (FRAME_W - SIZE) / 2;
@@ -1103,10 +1104,27 @@
       })[0];
     const line = reason === 'shake' ? 'Whoa! Too shaky, hiding!' : 'Hmph! Too rough, hiding!';
     if (escapeEl && escapeEl !== currentPerch) {
-      launchJumpTo(escapeEl, 0.5, undefined, line, () => {
-        const side = choosePeekSide(escapeEl);
-        hideBehind(escapeEl, side, side === 'top' ? 0.5 : 0.46, chameleonEnabled);
-      });
+      // Smooth route card-by-card or calm short hop, then hide (never an instant cross-screen teleport!)
+      send('say', line, 1.8);
+      const rCur = currentPerch?.getBoundingClientRect();
+      const rEsc = escapeEl.getBoundingClientRect();
+      const dist = rCur ? Math.hypot(rEsc.left - rCur.left, rEsc.top - rCur.top) : 0;
+      if (dist > 380) {
+        const nearby = perches.filter((el) => el !== currentPerch).sort((a, b) => {
+          const ra = a.getBoundingClientRect();
+          const rb = b.getBoundingClientRect();
+          return Math.hypot(ra.left + ra.width * 0.5 - myCx, ra.top - myCy) - Math.hypot(rb.left + rb.width * 0.5 - myCx, rb.top - myCy);
+        })[0] || escapeEl;
+        launchJumpTo(nearby, 0.5, undefined, '', () => {
+          const side = choosePeekSide(nearby);
+          hideBehind(nearby, side, side === 'top' ? 0.5 : 0.46, chameleonEnabled);
+        });
+      } else {
+        launchJumpTo(escapeEl, 0.5, undefined, '', () => {
+          const side = choosePeekSide(escapeEl);
+          hideBehind(escapeEl, side, side === 'top' ? 0.5 : 0.46, chameleonEnabled);
+        });
+      }
     } else if (escapeEl) {
       const side = choosePeekSide(escapeEl);
       hideBehind(escapeEl, side, side === 'top' ? 0.5 : 0.46, chameleonEnabled);
@@ -1131,20 +1149,28 @@
       iframe.style.cursor = 'grabbing';
       dragStartSX = msg.sx;
       dragStartSY = msg.sy;
+      dragStartT = performance.now();
       dragOriginX = curX;
       dragOriginY = curY;
       lastDragX = curX;
       lastDragY = curY;
-      dragLastT = performance.now();
+      dragLastT = dragStartT;
       dragVx = 0;
       dragVy = 0;
     } else if (msg.mossyEvent === 'dragMove' && mode === 'drag') {
+      if (!Number.isFinite(msg.sx) || !Number.isFinite(msg.sy)) return;
+      const offX = msg.sx - dragStartSX;
+      const offY = msg.sy - dragStartSY;
+      // Drop bogus screen-coordinate spikes from pointer handoffs or window transitions
+      if (Math.abs(offX) > window.innerWidth * 1.1 || Math.abs(offY) > window.innerHeight * 1.1) return;
       const now = performance.now();
-      const dt = Math.max(0.008, (now - dragLastT) / 1000);
-      const nextX = dragOriginX + (msg.sx - dragStartSX);
-      const nextY = dragOriginY + (msg.sy - dragStartSY);
-      dragVx = dragVx * 0.55 + ((nextX - lastDragX) / dt) * 0.45;
-      dragVy = dragVy * 0.55 + ((nextY - lastDragY) / dt) * 0.45;
+      const dt = Math.max(0.016, (now - dragLastT) / 1000);
+      const nextX = dragOriginX + offX;
+      const nextY = dragOriginY + offY;
+      const stepVx = clamp((nextX - lastDragX) / dt, -480, 480);
+      const stepVy = clamp((nextY - lastDragY) / dt, -480, 480);
+      dragVx = dragVx * 0.65 + stepVx * 0.35;
+      dragVy = dragVy * 0.65 + stepVy * 0.35;
       lastDragX = nextX;
       lastDragY = nextY;
       dragLastT = now;
@@ -1155,7 +1181,15 @@
       if (under) syncEnvironmentLight(under, 0.5);
     } else if (msg.mossyEvent === 'dragEnd' && mode === 'drag') {
       iframe.style.cursor = 'grab';
-      startGravityDrop(dragVx, dragVy);
+      const now = performance.now();
+      const totalMoved = Math.hypot(curX - dragOriginX, curY - dragOriginY);
+      const stale = now - dragLastT > 90;
+      const tinyClick = totalMoved < 36 || now - dragStartT < 160;
+      if (tinyClick || stale) {
+        startGravityDrop(0, 0);
+      } else {
+        startGravityDrop(dragVx, dragVy);
+      }
     } else if (msg.mossyEvent === 'rightClick') {
       extendUserPlay(16000);
       if (mode === 'hide' || hideState) {
