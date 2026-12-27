@@ -1,5 +1,6 @@
 import type { MoodLabel, NeedsState, PersonalityTraits, PetAction } from '../core/types';
 import { pick } from '../core/math';
+import { BehaviorBrain, getTimeBand, type BondStats } from './BehaviorBrain';
 
 export interface AiDecision {
   action: PetAction;
@@ -44,6 +45,11 @@ export function computeMoodLabel(
  */
 export class PersonalityAI {
   private lastAction: PetAction = 'idle';
+  private readonly brain: BehaviorBrain;
+
+  constructor(brain: BehaviorBrain = new BehaviorBrain()) {
+    this.brain = brain;
+  }
 
   public chooseNext(
     needs: NeedsState,
@@ -232,9 +238,33 @@ export class PersonalityAI {
     return fallback;
   }
 
+  /** Time-of-day, bond & anti-repetition aware pick across all 32 trained behaviors. */
+  public chooseTrained(
+    needs: NeedsState,
+    bond: BondStats,
+    walkLimitX: number,
+    rng: () => number = Math.random,
+  ): AiDecision {
+    const { behavior, line } = this.brain.chooseTrainedBehavior(needs, bond, getTimeBand(), rng);
+    this.lastAction = behavior.action;
+    const isMove = behavior.action === 'walk' || behavior.action === 'run';
+    return {
+      action: behavior.action,
+      duration: behavior.duration,
+      line,
+      targetX: isMove ? (rng() * 2 - 1) * Math.max(0.8, walkLimitX) : undefined,
+      targetZ: isMove ? rng() * 1.2 - 0.6 : undefined,
+      run: behavior.action === 'run',
+      spawnBall: behavior.action === 'play',
+    };
+  }
+
   /** Computes welcome-back line when user returns after being away. */
-  public welcomeBackLine(hoursAway: number): string | null {
+  public welcomeBackLine(hoursAway: number, bond?: BondStats): string | null {
     if (hoursAway < 0.25) return null;
+    if (bond) {
+      return this.brain.welcomeLine(hoursAway, bond);
+    }
     if (hoursAway > 4) return 'You came back! I missed you so much!';
     return 'Welcome back, friend! Ready to hang out?';
   }

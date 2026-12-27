@@ -15,6 +15,7 @@ const KEY_OUTFIT = 'mossy-outfit-v2';
 const KEY_COLOR = 'mossy-color-v2';
 const KEY_SKIN = 'mossy-skin-v2';
 const KEY_SETTINGS = 'mossy-settings-v2';
+const KEY_BOND = 'mossy-bond-v1';
 
 // Also read legacy keys from mossy-pet.html so existing users migrate cleanly
 const LEGACY_NEEDS = 'mossy';
@@ -241,9 +242,50 @@ export function saveSettings(settings: AppSettings): void {
   }
 }
 
+export interface StoredBondStats {
+  interactions: number;
+  sessions: number;
+  pets: number;
+  feeds: number;
+  plays: number;
+  pokes: number;
+  lastSeenAt: number;
+}
+
+export function defaultBondStats(nowMs = Date.now()): StoredBondStats {
+  return { interactions: 0, sessions: 1, pets: 0, feeds: 0, plays: 0, pokes: 0, lastSeenAt: nowMs };
+}
+
+export function loadBondStats(nowMs = Date.now()): StoredBondStats {
+  try {
+    const raw = localStorage.getItem(KEY_BOND);
+    if (!raw) return defaultBondStats(nowMs);
+    const p = JSON.parse(raw) as Partial<StoredBondStats>;
+    return {
+      interactions: Math.max(0, Math.floor(Number(p.interactions) || 0)),
+      sessions: Math.max(1, Math.floor((Number(p.sessions) || 0) + 1)),
+      pets: Math.max(0, Math.floor(Number(p.pets) || 0)),
+      feeds: Math.max(0, Math.floor(Number(p.feeds) || 0)),
+      plays: Math.max(0, Math.floor(Number(p.plays) || 0)),
+      pokes: Math.max(0, Math.floor(Number(p.pokes) || 0)),
+      lastSeenAt: typeof p.lastSeenAt === 'number' ? p.lastSeenAt : nowMs,
+    };
+  } catch {
+    return defaultBondStats(nowMs);
+  }
+}
+
+export function saveBondStats(stats: StoredBondStats, nowMs = Date.now()): void {
+  try {
+    localStorage.setItem(KEY_BOND, JSON.stringify({ ...stats, lastSeenAt: nowMs }));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 export function clearPetStorage(): void {
   try {
-    [KEY_NEEDS, KEY_TRAITS, KEY_OUTFIT, KEY_COLOR, KEY_SKIN, KEY_SETTINGS].forEach((k) =>
+    [KEY_NEEDS, KEY_TRAITS, KEY_OUTFIT, KEY_COLOR, KEY_SKIN, KEY_SETTINGS, KEY_BOND].forEach((k) =>
       localStorage.removeItem(k),
     );
   } catch {

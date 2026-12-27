@@ -17,11 +17,13 @@ import { FUR_PALETTES, QUALITY_PRESETS, SKIN_TONES } from '../core/types';
 import { clamp, pick, rand, wrapAngle } from '../core/math';
 import {
   clearPetStorage,
+  loadBondStats,
   loadColor,
   loadNeeds,
   loadOutfit,
   loadSkinTone,
   loadTraits,
+  saveBondStats,
   saveColor,
   saveNeeds,
   saveOutfit,
@@ -34,6 +36,7 @@ import { SoftBodySim } from '../physics/SoftBody';
 import { solveTwoBoneIK } from '../physics/TwoBoneIK';
 import { ToyPhysics } from '../physics/ToyPhysics';
 import { AnimationStateMachine } from '../animation/AnimationStateMachine';
+import { BehaviorBrain, type BondStats } from '../animation/BehaviorBrain';
 import { PersonalityAI, computeMoodLabel } from '../animation/PersonalityAI';
 import { SoundEngine } from '../audio/SoundEngine';
 import { createStudioScene, type StudioRig } from './StudioScene';
@@ -105,7 +108,9 @@ export class MossyEngine {
   private readonly softBody = new SoftBodySim();
   private readonly toyPhysics = new ToyPhysics(0.28);
   private readonly anim = new AnimationStateMachine();
-  private readonly ai = new PersonalityAI();
+  private readonly brain = new BehaviorBrain();
+  private readonly ai = new PersonalityAI(this.brain);
+  private bond: BondStats = loadBondStats();
   public readonly sound: SoundEngine;
   private readonly fur: FurEngine;
   private readonly face: FaceRig;
@@ -206,6 +211,8 @@ export class MossyEngine {
   private press: PointerPress | null = null;
   private pinchDist = 0;
   private lastTapTime = 0;
+  private rightClickWindow: number[] = [];
+  private lastCasualRightAt = -100;
   private tapTimestamps: number[] = [];
   private troubleTimestamps: number[] = [];
   private userPlayUntil = 0;
@@ -539,7 +546,7 @@ export class MossyEngine {
     });
 
     // Welcome greeting (skipped by default in #widget unless ?greet=... is supplied)
-    const backMsg = this.ai.welcomeBackLine(loadedNeeds.hoursAway);
+    const backMsg = this.ai.welcomeBackLine(loadedNeeds.hoursAway, this.bond);
     const greetLine =
       this.initialGreetOverride !== undefined
         ? this.initialGreetOverride
@@ -1809,107 +1816,14 @@ export class MossyEngine {
       setSkinTone: (name) => this.setSkinTone(name),
       setOutfit: (id) => this.setOutfit(id),
       onAsk: async (raw) => {
-        const t = raw.toLowerCase();
-        if (/\b(hi|hello|hey|namaste)\b/.test(t)) {
-          api.wave();
-          return 'Hello! I am Mossy!';
+        this.bond.interactions++;
+        const resp = this.brain.answerChat(raw, this.needs, this.bond);
+        if (resp.command && typeof api[resp.command] === 'function') {
+          api[resp.command]();
+        } else if (resp.action) {
+          this.startAction(resp.action, 2.2);
         }
-        if (t.includes('dance')) {
-          api.dance();
-          return 'Watch these fluffy moves!';
-        }
-        if (t.includes('backflip') || t.includes('flip')) {
-          api.backflip();
-          return 'Watch this backflip!';
-        }
-        if (t.includes('jump')) {
-          api.jump();
-          return 'Boing!!';
-        }
-        if (t.includes('bubble')) {
-          api.bubbles();
-          return 'Floating bubbles everywhere!';
-        }
-        if (t.includes('party') || t.includes('confetti')) {
-          api.party();
-          return 'Woohoo, party time!!';
-        }
-        if (t.includes('spin') || t.includes('twirl')) {
-          api.spin();
-          return 'Wheeee, spinning!';
-        }
-        if (t.includes('sing') || t.includes('song')) {
-          api.sing();
-          return 'La la la, just for you!';
-        }
-        if (t.includes('cry') || t.includes('sad')) {
-          api.cry();
-          return 'Aww, need a hug... *sniff*';
-        }
-        if (t.includes('clap')) {
-          api.clap();
-          return 'Yay! Bravo!';
-        }
-        if (t.includes('wink')) {
-          api.wink();
-          return 'Wink wink!';
-        }
-        if (t.includes('sneeze') || t.includes('achoo')) {
-          api.sneeze();
-          return 'Excuse me! Achoo!';
-        }
-        if (t.includes('cuddle') || t.includes('hug')) {
-          api.cuddle();
-          return 'Big cozy hug!';
-        }
-        if (t.includes('stretch')) {
-          api.stretch();
-          return 'Biiig stretch!';
-        }
-        if (t.includes('sit')) {
-          api.sit();
-          return 'Taking a comfy seat!';
-        }
-        if (t.includes('peekaboo')) {
-          api.peekaboo();
-          return 'Peekaboo!';
-        }
-        if (t.includes('run')) {
-          api.run();
-          return 'Zoomies incoming!';
-        }
-        if (t.includes('laugh') || t.includes('joke')) {
-          api.laugh();
-          return 'Hahaha, you make me giggle!';
-        }
-        if (/food|eat|cookie|hungry|snack/.test(t)) {
-          api.feed();
-          return 'Yum, cookie time!';
-        }
-        if (t.includes('play') || t.includes('ball')) {
-          api.play();
-          return 'Yay! Toss the ball!';
-        }
-        if (t.includes('sleep') || t.includes('nap')) {
-          api.sleep();
-          return 'Night night...';
-        }
-        if (t.includes('love') || t.includes('cute') || t.includes('pet')) {
-          api.pet();
-          return 'I love you too!';
-        }
-        if (t.includes('how are')) {
-          return this.needs.hunger > 0.6
-            ? 'A little hungry for cookies!'
-            : this.needs.energy < 0.3
-              ? 'Pretty sleepy...'
-              : 'So happy and fluffy!';
-        }
-        if (t.includes('boo') || t.includes('surprise')) {
-          api.surprised();
-          return 'Eek! You startled me!';
-        }
-        return pick(['Ooh, tell me more!', 'Listening with my whole fluff!', 'Ask me to dance or run!']);
+        return resp.reply;
       },
     };
     return api;
@@ -1946,12 +1860,20 @@ export class MossyEngine {
     }
   }
 
-  private registerTrouble(reason: 'poke' | 'shake' | 'rightClick'): boolean {
-    if (reason === 'shake') {
+  private registerTrouble(reason: 'poke' | 'shake' | 'rightClick', force = false): boolean {
+    if (reason === 'shake' || force) {
       this.troubleTimestamps = [];
       this.userPlayUntil = 0;
       if (this.isWidget && window.parent !== window) {
         window.parent.postMessage({ mossyEvent: 'troubled', reason }, '*');
+      } else {
+        this.running = false;
+        this.hasMoveTarget = true;
+        const side = this.pos.x >= 0 ? -1 : 1;
+        this.moveTarget.set(
+          clamp(this.pos.x + side * Math.min(1.4, this.cameraRig.walkLimitX), -this.cameraRig.walkLimitX, this.cameraRig.walkLimitX),
+          clamp(this.pos.z - 0.35, -0.8, 0.8),
+        );
       }
       return true;
     }
@@ -1989,6 +1911,7 @@ export class MossyEngine {
       return;
     }
     if (this.registerTrouble('rightClick')) {
+      this.rightClickWindow = [];
       this.fearTimer = 1.8;
       this.startAction('cry', 2.8);
       this.sound.playSad();
@@ -2003,7 +1926,24 @@ export class MossyEngine {
     if (!this.isOnBareFaceOrFeature(zone, localHit)) {
       this.softBody.addLocalImpulse(localHit, localNorm, 0.22, 0.44);
     }
-    this.softBody.addSquashVelocity(4.8);
+    this.softBody.addSquashVelocity(4.2);
+    this.rightClickWindow = this.rightClickWindow.filter((t) => this.simTime - t < 3.4);
+    this.rightClickWindow.push(this.simTime);
+    const rapidRight = this.rightClickWindow.length >= 3;
+    const cooledRight = this.simTime - this.lastCasualRightAt >= 3.2;
+    if (!rapidRight && !cooledRight) {
+      // Quiet physical squish only on casual closely-spaced right clicks (no spam!)
+      if (zone === 'nose') this.face.pulseNose();
+      this.sound.playFurRustle();
+      return;
+    }
+    this.lastCasualRightAt = this.simTime;
+    if (rapidRight && this.rightClickWindow.length >= 4) {
+      this.startAction('no', 1.5);
+      this.sound.playSurprised();
+      this.say('Hey! Easy with the right-clicks!', 1.7);
+      return;
+    }
     if (zone === 'nose') {
       this.face.pulseNose();
       this.startAction('sneeze', 1.5);
@@ -2414,90 +2354,95 @@ export class MossyEngine {
       return;
     }
 
-    this.tapTimestamps = this.tapTimestamps.filter((t) => this.simTime - t < 3.0);
-    this.tapTimestamps.push(this.simTime);
-    const troubledNow = this.registerTrouble('poke');
-    if (troubledNow || this.tapTimestamps.length >= 5) {
-      this.tapTimestamps = [];
-      this.startAction('cry', 3.2);
-      this.need('love', -0.08);
-      this.sound.playSad();
-      this.emitFx('💧', '#7ee8ff', 3);
-      this.say(troubledNow ? 'Hey! Too much poking! Hiding!' : 'Aww, stop poking me... *sniff*', 2.4);
-      return;
-    }
-    this.markUserPlaying(4.8);
-
-    if (this.simTime - this.lastTapTime < 0.3) {
+    this.bond.interactions++;
+    this.bond.pokes++;
+    // Anti-spam poke escalation: spaced single clicks give a quiet squish/rustle (not big reactions every click!),
+    // while continuous rapid poking escalates: quiet -> notice -> annoyed -> meltdown (cry / escape behind a card!).
+    const doubleTap = this.simTime - this.lastTapTime < 0.3 && this.brain.poke.streak < 2;
+    if (doubleTap) {
       this.lastTapTime = 0;
+      this.brain.poke.reset();
       this.startAction('jump', 1.32);
       this.flipDirection = -1;
       this.hop(6.45, true);
       this.need('fun', 0.14);
+      this.bond.plays++;
       this.sound.playExcited();
       this.say('Wheeee! Backflip!', 1.8);
       return;
     }
     this.lastTapTime = this.simTime;
-    this.need('fun', 0.04);
+
+    const decision = this.brain.poke.registerPoke(this.simTime, zone);
+    this.tapTimestamps = this.tapTimestamps.filter((t) => this.simTime - t < 3.8);
+    this.tapTimestamps.push(this.simTime);
+    this.markUserPlaying(4.8);
 
     // Physical local compression dimple ONLY outside the bare face/eyes/nose/mouth region
     if (!this.isOnBareFaceOrFeature(zone, localHit)) {
-      this.softBody.addLocalImpulse(localHit, localNorm, 0.20, 0.44);
+      this.softBody.addLocalImpulse(localHit, localNorm, decision.stage === 'quiet' ? 0.15 : 0.22, 0.44);
     } else {
-      this.softBody.addSquashVelocity(-2.0);
+      this.softBody.addSquashVelocity(decision.stage === 'quiet' ? -1.4 : -2.6);
+    }
+    if (zone === 'nose') this.face.pulseNose();
+
+    // 7+ continuous pokes -> meltdown: rare tearful cry burst + escape behind a real card!
+    if (decision.shouldCry || decision.shouldEscape) {
+      this.tapTimestamps = [];
+      this.registerTrouble('poke', true);
+      this.fearTimer = 1.9;
+      this.startAction('cry', 3.2);
+      this.need('love', -0.08);
+      this.sound.playSad();
+      this.emitFx('💧', '#7ee8ff', 3);
+      this.say(decision.line ?? 'Hey! Too much poking! Hiding!', 2.4);
+      return;
     }
 
-    switch (zone) {
-      case 'nose':
-        this.face.pulseNose();
-        if (Math.random() < 0.45) {
-          this.startAction('sneeze', 1.6);
-          this.sound.playSneeze();
-        } else {
-          this.startAction('surprised', 1.1);
-          this.sound.playSurprised();
-          this.say('Boop! *sniff*', 1.5);
-        }
-        break;
-      case 'eye':
-        this.startAction('wink', 1.0);
-        this.sound.playSurprised();
-        this.say('Blink! Careful of my eye!', 1.8);
-        break;
-      case 'head':
-        this.startAction('cuddle', 1.8);
-        this.need('love', 0.08);
-        this.sound.playPurr();
-        this.emitFx('♥', '#ff4f7b', 2);
-        this.say(pick(['Love head pats!', 'Scritches!']), 1.8);
-        break;
-      case 'stomach':
-        this.startAction('laugh', 2.0);
-        this.softBody.addSquashVelocity(-4.5);
-        this.sound.playLaugh();
-        this.emitFx('✦', '#fbbf24', 3);
-        this.say(pick(['Heehee, ticklish tummy!', 'Squishy belly!']), 1.9);
-        break;
-      case 'hand':
-        this.startAction('wave', 1.9);
-        this.sound.playHappy();
-        this.emitFx('★', '#f59e0b', 3);
-        this.say('High five!', 1.7);
-        break;
-      case 'foot':
-        this.hop(4.8);
-        this.startAction('giggle', 1.5);
-        this.sound.playGiggle();
-        this.say('Ticklish toes!', 1.7);
-        break;
-      default:
-        this.startAction('giggle', 1.4);
-        this.softBody.addSquashVelocity(-4.2);
-        this.sound.playGiggle();
-        this.say(pick(['Squish!', 'Hehe!', 'Soft boop!']), 1.6);
-        break;
+    // 5-6 continuous pokes -> annoyed warning!
+    if (decision.stage === 'annoyed') {
+      this.softBody.addSquashVelocity(-3.8);
+      this.need('love', -0.02);
+      this.startAction(decision.action ?? 'no', decision.duration);
+      this.sound.playSurprised();
+      if (decision.line) this.say(decision.line, 1.9);
+      return;
     }
+
+    // 3-4 continuous pokes -> playful notice!
+    if (decision.stage === 'notice') {
+      this.need('fun', 0.02);
+      if (zone === 'foot') this.hop(4.2);
+      this.startAction(decision.action ?? 'curious', decision.duration);
+      if (zone === 'nose') this.sound.playSneeze();
+      else if (zone === 'foot') this.sound.playGiggle();
+      else this.sound.playSurprised();
+      if (decision.line) this.say(decision.line, 1.6);
+      return;
+    }
+
+    // Quiet single / spaced click: do NOT fire a loud reaction or speech bubble every single click!
+    if (!decision.express) {
+      this.sound.playFurRustle();
+      return;
+    }
+    this.need('fun', 0.04);
+    if (decision.action) this.startAction(decision.action, decision.duration);
+    if (zone === 'head') {
+      this.need('love', 0.06);
+      this.sound.playPurr();
+      this.emitFx('♥', '#ff4f7b', 1);
+    } else if (zone === 'hand') {
+      this.sound.playHappy();
+      this.emitFx('★', '#f59e0b', 1);
+    } else if (zone === 'stomach') {
+      this.sound.playGiggle();
+    } else if (zone === 'nose') {
+      this.sound.playSurprised();
+    } else {
+      this.sound.playGiggle();
+    }
+    if (decision.line) this.say(decision.line, 1.45);
   }
 
   private handleWheel = (e: WheelEvent): void => {
@@ -2886,7 +2831,10 @@ export class MossyEngine {
       this.pos.y < 0.06
     ) {
       this.nextThinkAt = this.simTime + rand(1.8, 3.4);
-      const decision = this.ai.chooseNext(this.needs, this.traits, this.cameraRig.walkLimitX);
+      const decision =
+        Math.random() < 0.58
+          ? this.ai.chooseTrained(this.needs, this.bond, this.cameraRig.walkLimitX)
+          : this.ai.chooseNext(this.needs, this.traits, this.cameraRig.walkLimitX);
       if (decision.spawnBall) {
         this.api.play();
       } else {
@@ -3959,6 +3907,7 @@ export class MossyEngine {
     if (this.saveTimer <= 0) {
       this.saveTimer = 5;
       saveNeeds(this.needs);
+      saveBondStats(this.bond);
     }
   };
 

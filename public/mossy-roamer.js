@@ -157,10 +157,59 @@
   let lastDragX = 0;
   let lastDragY = 0;
 
-  const LANDING_ACTIONS = ['sit', 'wave', 'wink', 'clap', 'bubbles', 'dance', 'party', 'stretch', 'sing'];
-  const DEFAULT_LINES = ['Cozy spot!', 'Ooh, nice view!', 'Ta-da!', 'Just strolling!', 'Wheeee!'];
-  const HIDE_LINES = ['Shh... blending in!', 'Stealth mode!', 'Can you see me?', 'Hehe, camouflaged!'];
-  const REVEAL_LINES = ['Peekaboo! Found me?', 'Ta-da! Back again!', 'Pop!'];
+  const LANDING_ACTIONS = ['sit', 'wave', 'wink', 'clap', 'bubbles', 'dance', 'party', 'stretch', 'sing', 'curious', 'scratch', 'giggle', 'spin', 'yawn'];
+  const DEFAULT_LINES = ['Cozy spot!', 'Ooh, nice view!', 'Ta-da!', 'Just strolling!', 'Wheeee!', 'Comfy perch!', 'Tip-toe patrol!', 'Hi hi!'];
+  const HIDE_LINES = ['Shh... blending in!', 'Stealth mode!', 'Can you see me?', 'Hehe, camouflaged!', 'Ninja fluff!', 'Secret spot!'];
+  const REVEAL_LINES = ['Peekaboo! Found me?', 'Ta-da! Back again!', 'Pop!', 'Surprise fluff!'];
+  const MICRO_TRICKS = ['wave', 'wink', 'stretch', 'scratch', 'yawn', 'curious', 'giggle', 'clap', 'spin', 'sneeze', 'sing', 'sit'];
+  const ROAM_BAND_LINES = {
+    dawn: ['Early bird fluff!', 'Quiet sunrise vibes!', 'Biiig morning stretch!'],
+    morning: ['Good morning!', 'Fresh start energy!', 'Ready to hop around!'],
+    midday: ['Sunny midday check-in!', 'High-energy patrol!', 'Snack break soon?'],
+    afternoon: ['Afternoon vibes!', 'Card-hopping time!', 'Cozy stretch break!'],
+    evening: ['Evening glow!', 'Golden hour fluff!', 'Winding down nicely!'],
+    lateNight: ['Shh, quiet hours...', 'Moonlight perch!', 'Getting slightly sleepy...'],
+  };
+  const ROAM_SURFACE_LINES = {
+    headline: ['King of the headline!', 'Big bold title!', 'Top-shelf view!'],
+    card: ['Comfy card edge!', 'Prime fluffy real estate!', 'Cozy corner!'],
+    image: ['Ooh, pretty colors!', 'Gallery buddy!', 'Best frame in town!'],
+    slide: ['Slide show surfer!', 'Smooth carousel stage!', 'Ready for the next slide!'],
+    text: ['Reading over your words!', 'Ticklish letters!', 'Story-time perch!'],
+  };
+  const recentRoamLines = [];
+  const getRoamBand = () => {
+    const h = new Date().getHours();
+    if (h >= 5 && h < 8) return 'dawn';
+    if (h >= 8 && h < 12) return 'morning';
+    if (h >= 12 && h < 15) return 'midday';
+    if (h >= 15 && h < 18) return 'afternoon';
+    if (h >= 18 && h < 22) return 'evening';
+    return 'lateNight';
+  };
+  const pickFreshRoamLine = (pool) => {
+    const fresh = pool.filter((s) => !recentRoamLines.includes(s));
+    const src = fresh.length ? fresh : pool;
+    const line = src[Math.floor(Math.random() * src.length)] || '';
+    if (line) {
+      recentRoamLines.push(line);
+      if (recentRoamLines.length > 14) recentRoamLines.shift();
+    }
+    return line;
+  };
+  const classifySurface = (el) => {
+    if (!(el instanceof Element)) return 'card';
+    if (el.matches('h1, h2, h3')) return 'headline';
+    if (el.matches('img, picture, .photo-card')) return 'image';
+    if (el.matches('.slide, .carousel')) return 'slide';
+    if (el.matches('p, li, blockquote')) return 'text';
+    return 'card';
+  };
+  const pickContextualRoamLine = (el) => {
+    if (Math.random() < 0.35) return pickFreshRoamLine(ROAM_BAND_LINES[getRoamBand()]);
+    if (el && isRealContentElement(el)) return pickFreshRoamLine(ROAM_SURFACE_LINES[classifySurface(el)]);
+    return pickFreshRoamLine(DEFAULT_LINES);
+  };
 
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
@@ -443,15 +492,14 @@
   };
 
   const blendIntoSurface = (el = null, line) => {
-    const sample = el ? syncEnvironmentLight(el, perchRatioX) : (() => {
-      const s = sampleBehindCenter(currentPerch || document.body, perchRatioX);
-      send('envLight', { r: s.r / 255, g: s.g / 255, b: s.b / 255, lum: s.lum });
-      return s;
-    })();
+    // NEVER camouflage on empty floor / bare body without a real card or text element!
+    const target = el || currentPerch;
+    if (!target || !isRealContentElement(target)) return null;
+    const sample = syncEnvironmentLight(target, perchRatioX);
     const hex = toCamoHex(sample);
     camouflaged = true;
     lastChameleonAt = performance.now();
-    send('hide', { hex, line: line !== undefined ? line : HIDE_LINES[Math.floor(Math.random() * HIDE_LINES.length)] });
+    send('hide', { hex, line: line !== undefined ? line : pickFreshRoamLine(HIDE_LINES) });
     clearTimeout(camoTimer);
     camoTimer = window.setTimeout(() => {
       if (!destroyed && camouflaged && mode === 'idle') reveal();
@@ -461,13 +509,14 @@
 
   const maybeChameleonHide = (el) => {
     if (!chameleonEnabled || camouflaged || mode !== 'idle') return;
+    if (!el || !isRealContentElement(el)) return;
     const now = performance.now();
     if (now - lastChameleonAt < 14000) return;
-    const sample = sampleElementColor(el || document.body, perchRatioX);
+    const sample = sampleElementColor(el, perchRatioX);
     const sat = Math.max(sample.r, sample.g, sample.b) - Math.min(sample.r, sample.g, sample.b);
     const chance = sat > 45 ? 0.36 : sample.lum < 0.35 ? 0.30 : 0.14;
     if (Math.random() < chance) {
-      blendIntoSurface(el, Math.random() < 0.4 ? HIDE_LINES[Math.floor(Math.random() * HIDE_LINES.length)] : '');
+      blendIntoSurface(el, Math.random() < 0.4 ? pickFreshRoamLine(HIDE_LINES) : '');
     }
   };
 
@@ -559,6 +608,48 @@
     }, durationMs);
   };
 
+  // Strict real-content validator: Mossy may ONLY hide/peek/blend behind actual visible cards, images, slides, or text!
+  const isRealContentElement = (el) => {
+    if (!(el instanceof Element)) return false;
+    if (el === iframe || el === peekBubble || el === document.body || el === document.documentElement) return false;
+    if (el.hasAttribute('data-mossy-skip')) return false;
+    if (el.tagName === 'MAIN' || el.classList?.contains('wrap') || el.classList?.contains('grid') || el.classList?.contains('controls') || el.classList?.contains('page-switcher')) {
+      return false;
+    }
+    if (!el.matches('h1, h2, h3, h4, p, blockquote, li, img, picture, .card, .photo-card, .carousel, .slide.active, [data-mossy-perch]')) {
+      return false;
+    }
+    const cs = window.getComputedStyle(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) < 0.08) return false;
+    const r = el.getBoundingClientRect();
+    if (r.width < 48 || r.height < 26) return false;
+    if (r.bottom < 32 || r.top > window.innerHeight - 32 || r.right < 24 || r.left > window.innerWidth - 24) return false;
+    if (el.matches('h1, h2, h3, h4, p, blockquote, li') && !(el.textContent || '').trim()) return false;
+    return true;
+  };
+
+  // Exact card-rectangle cutout occlusion: hides ONLY the part of Mossy actually covered by the card/text box.
+  // Any part extending past a short card's bottom, a narrow card's side, or an upper corner stays visible AS IT IS!
+  const applyCardCutoutClip = (x, y, r, scale = 1) => {
+    if (scale <= 0.01) {
+      iframe.style.clipPath = 'none';
+      return;
+    }
+    const cx = (r.left + r.right) * 0.5;
+    const cy = (r.top + r.bottom) * 0.5;
+    const halfW = (r.right - r.left) * 0.5 * scale;
+    const halfH = (r.bottom - r.top) * 0.5 * scale;
+    const cl = clamp(Math.round(cx - halfW - x), 0, FRAME_W);
+    const cr = clamp(Math.round(cx + halfW - x), 0, FRAME_W);
+    const ct = clamp(Math.round(cy - halfH - y), 0, FRAME_H);
+    const cb = clamp(Math.round(cy + halfH - y), 0, FRAME_H);
+    if (cr <= cl || cb <= ct) {
+      iframe.style.clipPath = 'none';
+      return;
+    }
+    iframe.style.clipPath = `polygon(evenodd, 0px 0px, ${FRAME_W}px 0px, ${FRAME_W}px ${FRAME_H}px, 0px ${FRAME_H}px, 0px 0px, ${cl}px ${ct}px, ${cl}px ${cb}px, ${cr}px ${cb}px, ${cr}px ${ct}px, ${cl}px ${ct}px)`;
+  };
+
   // Always snap hiding/peeking to the OUTERMOST card/container edge — never poke out from inside a padded wrapper like .slide inside .carousel!
   const resolveHideHost = (el) => {
     if (!(el instanceof Element)) return el;
@@ -566,18 +657,18 @@
     if (outer) return outer;
     if (el.matches('p, h2, h3, span, a, strong, em')) {
       const parentCard = el.closest('.card, header, .carousel, .photo-card');
-      if (parentCard) return parentCard;
+      if (parentCard && isRealContentElement(parentCard)) return parentCard;
     }
     return el;
   };
 
-  // Detect whether left or right side of a card has real open space (not blocked by viewport, sibling card, or enclosing panel!)
+  // Detect whether left or right side of a card/text has real open space (not blocked by viewport or sibling card!)
   const hasSideClearance = (el, side) => {
     const target = resolveHideHost(el);
-    if (!(target instanceof Element)) return false;
+    if (!isRealContentElement(target)) return false;
     const r = target.getBoundingClientRect();
     const minRoom = Math.max(66, Math.round(SIZE * 0.56));
-    if (r.height < Math.max(92, Math.round(SIZE * 0.58))) return false;
+    if (r.height < 40) return false;
     if (side === 'left' && r.left < minRoom) return false;
     if (side === 'right' && window.innerWidth - r.right < minRoom) return false;
     const probesX = [12, 28, Math.round(SIZE * 0.34), Math.round(SIZE * 0.54)];
@@ -609,7 +700,7 @@
 
   const hasTopClearance = (el, ratio = 0.5) => {
     const target = resolveHideHost(el);
-    if (!(target instanceof Element)) return false;
+    if (!isRealContentElement(target)) return false;
     const r = target.getBoundingClientRect();
     const bodyPx = getBodyPx();
     const needTop = Math.round(bodyPx * 0.68 + SIZE * getHatLift()) + 14;
@@ -657,7 +748,7 @@
   // Detect whether a card's bottom edge has real open vertical room to hang & swing without hitting cards/dock
   const hasBottomClearance = (el, ratio = 0.5, allowTight = false) => {
     const target = resolveHideHost(el);
-    if (!(target instanceof Element)) return false;
+    if (!isRealContentElement(target)) return false;
     const r = target.getBoundingClientRect();
     const bodyPx = getBodyPx();
     if (r.width < Math.max(96, Math.round(SIZE * 0.72))) return false;
@@ -725,15 +816,14 @@
     const ease = 1 - Math.pow(1 - slideT, 3);
     const bodyPx = getBodyPx();
     if (side === 'top') {
-      // Exact perspective-scaled top hide (~48% of true projected body height):
-      // hides feet, legs & lower belly behind the card border while eyes, brows, hair tuft & nose peek cleanly over the edge!
+      // Exact perspective-scaled top hide (~48% of true projected body height) with true card-rect cutout:
+      // ONLY the area covered by the card/text box is hidden; if the card is shorter than Mossy, unhidden lower parts show naturally AS THEY ARE!
       const standY = r.top - FRAME_H + FOOT_OFFSET;
       const hiddenDepth = Math.round(bodyPx * 0.48);
       const y = standY + hiddenDepth * ease;
       const x = clamp(r.left + r.width * ratio - FRAME_W / 2, r.left + 12 - FRAME_W / 2, r.right - 12 - FRAME_W / 2);
       applyPos(x, y, true);
-      const clipBottom = Math.max(0, Math.round(y + FRAME_H - r.top));
-      iframe.style.clipPath = clipBottom > 0 ? `inset(0px 0px ${clipBottom}px 0px)` : 'none';
+      applyCardCutoutClip(x, y, r, 1);
       if (bubbleAnchorOverride) {
         bubbleAnchorOverride = {
           x: clamp(x + FRAME_W / 2, 64, window.innerWidth - 64),
@@ -742,7 +832,7 @@
         if (peekBubble.style.opacity === '1') syncBubblePos();
       }
     } else if (side === 'left' || side === 'corner-left') {
-      // Lean OUT to the LEFT (or diagonally around upper-left corner); vertical card edge alone hides Mossy's right side & tucked legs!
+      // Lean OUT to the LEFT (or diagonally around upper-left corner); ONLY the card rectangle occludes Mossy!
       const corner = side === 'corner-left';
       const slideOut = Math.round(SIZE * 0.12 * ease);
       const x = r.left - FRAME_W / 2 + SIZE * 0.04 - slideOut;
@@ -750,8 +840,7 @@
         ? r.top - FRAME_H + FOOT_OFFSET + Math.round(bodyPx * 0.54)
         : clamp(r.top + r.height * ratio - FRAME_H + FOOT_OFFSET + SIZE * 0.12, r.top - FRAME_H * 0.34, r.bottom - FRAME_H * 0.72);
       applyPos(x, y, true);
-      const clipRight = Math.max(0, Math.round(x + FRAME_W - r.left));
-      iframe.style.clipPath = `inset(0px ${clipRight}px 0px 0px)`;
+      applyCardCutoutClip(x, y, r, 1);
       if (bubbleAnchorOverride) {
         bubbleAnchorOverride = {
           x: clamp(r.left - 34, 64, window.innerWidth - 64),
@@ -761,7 +850,7 @@
         if (peekBubble.style.opacity === '1') syncBubblePos();
       }
     } else {
-      // Lean OUT to the RIGHT (or diagonally around upper-right corner); vertical card edge alone hides Mossy's left side & tucked legs!
+      // Lean OUT to the RIGHT (or diagonally around upper-right corner); ONLY the card rectangle occludes Mossy!
       const corner = side === 'corner-right';
       const slideOut = Math.round(SIZE * 0.12 * ease);
       const x = r.right - FRAME_W / 2 - SIZE * 0.04 + slideOut;
@@ -769,8 +858,7 @@
         ? r.top - FRAME_H + FOOT_OFFSET + Math.round(bodyPx * 0.54)
         : clamp(r.top + r.height * ratio - FRAME_H + FOOT_OFFSET + SIZE * 0.12, r.top - FRAME_H * 0.34, r.bottom - FRAME_H * 0.72);
       applyPos(x, y, true);
-      const clipLeft = Math.max(0, Math.round(r.right - x));
-      iframe.style.clipPath = `inset(0px 0px 0px ${clipLeft}px)`;
+      applyCardCutoutClip(x, y, r, 1);
       if (bubbleAnchorOverride) {
         bubbleAnchorOverride = {
           x: clamp(r.right + 34, 64, window.innerWidth - 64),
@@ -910,14 +998,19 @@
    */
   const hideBehind = (target, side, ratio = 0.48, withCamo = true, forceSide = false, immediate = false) => {
     if (destroyed || mode === 'drag') return false;
+    // STRICT: NEVER hide or peek in empty space without a real visible card or text element!
     const rawEl =
-      (typeof target === 'string' ? document.querySelector(target) : target) ||
-      currentPerch ||
-      getVisiblePerches().find((e) => e.matches('.card, .photo-card, img, .carousel, .slide.active')) ||
-      getVisiblePerches()[0];
+      target !== undefined && target !== null
+        ? typeof target === 'string'
+          ? document.querySelector(target)
+          : target
+        : currentPerch ||
+          getVisiblePerches().find((e) => isRealContentElement(e) && e.matches('.card, .photo-card, img, .carousel, .slide.active, h1, p')) ||
+          getVisiblePerches().find((e) => isRealContentElement(e));
     if (!rawEl) return false;
 
     const el = resolveHideHost(rawEl);
+    if (!isRealContentElement(el)) return false;
     const chosenSide =
       forceSide && (side === 'left' || side === 'right' || side === 'top' || isCornerPeek(side))
         ? side
@@ -1053,20 +1146,9 @@
       const y = startY + (endY - startY) * pop - Math.sin(u * Math.PI) * (engineSide === 'top' ? 6 : 12);
       applyPos(x, y, true);
 
-      // Smoothly open clip-path to 'none' ahead of overshoot apex so full body & wave hand appear cleanly!
+      // Smoothly shrink the card-rect cutout to 'none' ahead of overshoot apex so unhidden body stays visible throughout!
       const clipScale = Math.max(0, 1 - u * 1.45);
-      if (clipScale <= 0.01) {
-        iframe.style.clipPath = 'none';
-      } else if (engineSide === 'top') {
-        const clipBottom = Math.max(0, Math.round((y + FRAME_H - r.top) * clipScale));
-        iframe.style.clipPath = clipBottom > 0 ? `inset(0px 0px ${clipBottom}px 0px)` : 'none';
-      } else if (engineSide === 'left') {
-        const clipRight = Math.max(0, Math.round((x + FRAME_W - r.left) * clipScale));
-        iframe.style.clipPath = clipRight > 0 ? `inset(0px ${clipRight}px 0px 0px)` : 'none';
-      } else {
-        const clipLeft = Math.max(0, Math.round((r.right - x) * clipScale));
-        iframe.style.clipPath = clipLeft > 0 ? `inset(0px 0px 0px ${clipLeft}px)` : 'none';
-      }
+      applyCardCutoutClip(x, y, r, clipScale);
 
       if (u < 1) {
         animRaf = requestAnimationFrame(step);
@@ -1114,7 +1196,7 @@
     let best = null;
     for (const rawEl of rawCards) {
       const el = resolveHideHost(rawEl);
-      if (seen.has(el) || el === iframe || el.hasAttribute('data-mossy-skip')) continue;
+      if (seen.has(el) || !isRealContentElement(el)) continue;
       seen.add(el);
       const r = el.getBoundingClientRect();
       if (r.width < 80 || r.height < 48) continue;
@@ -1568,7 +1650,7 @@
         syncEnvironmentLight(el, targetRatioX);
         const customSay = sayLine || el.getAttribute('data-mossy-say');
         if (customSay && (sayLine || Math.random() < 0.28)) send('say', customSay, 1.5);
-        else if (!isShortHop && Math.random() < 0.18) send('say', DEFAULT_LINES[Math.floor(Math.random() * DEFAULT_LINES.length)], 1.4);
+        else if (!isShortHop && Math.random() < 0.22) send('say', pickContextualRoamLine(el), 1.5);
       }
       if (ft < flightSec + LAND_SETTLE_SEC) {
         animRaf = requestAnimationFrame(step);
@@ -1851,7 +1933,14 @@
   };
 
   const isPointOnMossyBody = (cx, cy) => {
-    // Respect active clip-path inset(t r b l) so clicks on cards hiding Mossy go straight to the website!
+    // Respect exact card-rect cutout while hiding so clicks on cards pass straight through,
+    // while clicks on ANY unhidden visible part of Mossy (even sticking past a short card!) hit Mossy!
+    if (hideState && mode === 'hide' && hideState.el instanceof Element) {
+      const hr = hideState.el.getBoundingClientRect();
+      if (cx >= hr.left && cx <= hr.right && cy >= hr.top && cy <= hr.bottom) {
+        return false;
+      }
+    }
     const clip = iframe.style.clipPath || '';
     const m = clip.match(/inset\(\s*([\d.]+)px\s+([\d.]+)px\s+([\d.]+)px\s+([\d.]+)px\s*\)/i);
     if (m) {
@@ -2045,8 +2134,16 @@
       }
     }
 
-    // 14% chance: hide right here like a chameleon!
-    if (chameleonEnabled && currentPerch && Math.random() < 0.14) {
+    // 16% chance: playful trained micro-behavior right on current perch (stretch, wink, yawn, spin, hum, curious...)
+    if (currentPerch && Math.random() < 0.16) {
+      const trick = MICRO_TRICKS[Math.floor(Math.random() * MICRO_TRICKS.length)];
+      send(trick);
+      if (Math.random() < 0.38) send('say', pickContextualRoamLine(currentPerch), 1.6);
+      return;
+    }
+
+    // 14% chance: hide/camouflage right on this REAL card/text element (never empty floor!)
+    if (chameleonEnabled && currentPerch && isRealContentElement(currentPerch) && Math.random() < 0.14) {
       blendIntoSurface(currentPerch, '');
       return;
     }

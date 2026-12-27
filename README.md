@@ -10,13 +10,14 @@
 - **True physics & collision:**
   - Volume-preserving soft-body squash/stretch + **6 simultaneous radial compression dimples** shared identically across body skin and fur strands.
   - Multi-ellipsoid torso SDF + arm/leg capsules + floor constraints (**hands never clip through stomach or eyes**, grounded alternating IK footsteps, and **full-body rotating backflip legs**).
-  - **XPBD cloth simulation** driving scarf tails, hoodie drawstrings, party-hat tassel, and beanie pom-pom.
+  - **XPBD cloth simulation (NvCloth-style architecture):** 3 Gauss-Seidel constraint passes/substep, LRA tethers, diameter struts, self-collision, cuff rim ceiling, protruding eye+nose sphere collision, and cross-cloth separation driving the **velvet Santa cap (`SantaCapCloth`)**, scarf tails, hoodie drawstrings, party-hat tassel, and beanie pom-pom — plus smooth put-on / take-off wardrobe animations and temporary autonomous dress-up when no user outfit is locked.
 - **Dedicated 3D particle systems:**
   - **Cry tears (`CryParticleSystem`):** Instanced glossy velocity-stretched teardrops arcing off both lower eye corners, sob mist shimmer puffs, floor splash micro-droplets, and expanding aqua puddle ripples.
   - **Soap bubbles (`BubbleParticleSystem`):** Iridescent clearcoat bubbles rising with sinusoidal drift, live eye-gaze tracking, and pop foley.
   - **Confetti cannon (`ConfettiParticleSystem`):** 140 instanced tumbling rainbow ribbons fluttering down with air drag and floor settling on Party, Dance, and Backflip landings.
 - **Real eating physics:** Parabolic cookie toss arc, gaze tracking, hands catching/holding, 3 progressive bites with crunches, 18-piece floor-bouncing crumb physics, gulp rebound, and sparkles.
-- **8 Fur Colors × 8 Independent Skin Tones** plus **9 Modular Outfits** (`Natural`, `Scarf`, `Tee`, `Hoodie`, `Party`, `Beanie`, `Specs`, `Kicks`, `Winter`).
+- **8 Fur Colors × 8 Independent Skin Tones** plus **10 Modular Outfits** (`Natural`, `Santa`, `Beanie`, `Scarf`, `Hoodie`, `Tee`, `Party`, `Specs`, `Kicks`, `Winter`).
+- **BehaviorBrain & anti-spam poke escalation (`src/animation/BehaviorBrain.ts`):** Local deterministic combinatorial AI (**32 authored trained behaviors × 6 time-of-day profiles × 4 persistent bond tiers × 10 surface contexts × 8 touch zones × 4 poke stages**, `2,000+` addressable contextual outcomes, anti-repetition memory, and `35+` chat intents — *not a cloud LLM*). Spaced single clicks produce subtle squishes/rustles without spamming reactions on every click, while continuous rapid poking escalates `quiet (1–2) → notice (3–4) → annoyed (5–6) → meltdown (7+)` (rare cry burst + scared escape behind a real card).
 - **Apple iOS 27 Liquid Glass UI:** Minimal translucent dock with spring-stretch indicator, dual-mode ceramic-to-liquid toggles, **Activities Drawer**, Wardrobe & Settings sheets, adaptive light/dark theme, and live diagnostics.
 - **Formant-synthesized Web Audio creature voice:** Independent **Master / Voice / SFX** buses covering happy chirps, giggles, laughs, crying, chewing crunches, gulps, purrs, sneezes, singing, dance beats, bubble pops, confetti cork pops, and flip whooshes.
 
@@ -72,7 +73,7 @@ Open the local URL printed by Vite (typically `http://localhost:5173`).
 | Action | Trigger |
 | :--- | :--- |
 | Pet / brush fur | Move cursor or gently rub across furry head, back, or belly |
-| Poke / squeeze | Tap any body region (`5+` rapid pokes triggers rare crying!) |
+| Poke / squeeze | Tap any body region — spaced taps give subtle squishes; continuous rapid poking escalates to annoyed warnings & rare crying/hiding! |
 | Backflip | Double-tap Mossy or press `R` |
 | Activities drawer | Top-right ✨ button or press `A` |
 | Jump / Feed / Pet / Dance | `Space` / `F` / `P` / `D` |
@@ -105,7 +106,7 @@ See [examples/embed.html](./examples/embed.html) for a complete working demo wit
 | `#widget` / `widget=1` | flag | Transparent background, hides Dock/HUD/floor/reflections, lazy-loads wardrobe |
 | `color` | `Lime`, `Sky`, `Berry`, `Tangerine`, `Mint`, `Lavender`, `Gold`, `Coral` | Fur color |
 | `skin` | `Match`, `Lime`, `Peach`, `Mint`, `Cream`, `Sky`, `Lavender`, `Cocoa` | Independent skin/paw tone |
-| `outfit` | `none`, `scarf`, `tshirt`, `hoodie`, `partyhat`, `beanie`, `glasses`, `sneakers`, `winter` | Initial outfit |
+| `outfit` | `none`, `santahat`, `beanie`, `scarf`, `tshirt`, `hoodie`, `partyhat`, `glasses`, `sneakers`, `winter` | Initial outfit |
 | `quality` | `eco`, `balanced`, `high`, `ultra` | Quality preset (`eco` recommended for small corner widgets) |
 | `density` | `0.45`–`1.25` | Fur strand density scale |
 | `greet` | text or `0`/`none` | Custom greeting bubble (`#widget` defaults to silent) |
@@ -116,7 +117,7 @@ See [examples/embed.html](./examples/embed.html) for a complete working demo wit
 
 ### Roaming Website Mascot (`mossy-roamer.js`)
 
-Make a tiny **`148px`** Mossy hop across your headings, cards, images, and slides with **one script tag** (zero layout blocking — `pointer-events` stays strictly on Mossy's box):
+Make a tiny **`148px`** (live resizable `96–280px`) Mossy walk, climb, hide, peek, and swing across your headings, cards, images, and slides with **one script tag** — **transparent iframe stays `pointer-events: none` everywhere except Mossy's unclipped 3D body**, so real website buttons underneath remain 100% clickable!
 
 ![Mossy Roaming Mascot perched on a headline](./docs/media/mossy_roam.png)
 
@@ -131,11 +132,15 @@ Make a tiny **`148px`** Mossy hop across your headings, cards, images, and slide
 ></script>
 ```
 
-Try the interactive sample page at [examples/roam-demo.html](./examples/roam-demo.html) or control live via `window.MossyRoamer`:
-- `MossyRoamer.goTo('#photo-1', 'sit')` — jump along a parabolic arc and land sitting on an element
-- `MossyRoamer.hopRandom()` — hop to another visible perch
-- `MossyRoamer.do('backflip' | 'bubbles' | 'party' | 'wave')` — trigger any action
-- `MossyRoamer.setColor('Sky')` / `setOutfit('scarf')` / `pause()` / `resume()` / `destroy()`
+Try the interactive sample page at [examples/roam-demo.html](./examples/roam-demo.html) (includes Liquid Glass **Day/Night/Sunset/Ocean** switcher, **Style** wardrobe/color/skin/size popover, **Hide Top**, **Peek**, **Swing**, **Blend**, **Camo**, **Flip**) or control live via `window.MossyRoamer`:
+- `MossyRoamer.goTo('#photo-1', 'sit')` — card-by-card ballistic jump & walk platformer physics (zero cross-screen teleporting!)
+- `MossyRoamer.walkTo('#hero-title', 0.82)` — natural forward walking gait
+- `MossyRoamer.climbText('#card-1 p', '#hero-title')` — turns around, hangs, climbs hand-over-hand, then turns back around smiling
+- `MossyRoamer.peekBest()` / `MossyRoamer.peekCorner('left' | 'right')` / `MossyRoamer.hideTopBest()` — walks to card corner, steps down, and peeks behind **real cards/text only** using exact card-rect `polygon(evenodd, ...)` cutout occlusion (**any part of Mossy extending past a short or narrow card stays visible as it is!**)
+- `MossyRoamer.popOut('Ta-da!')` — `0.42s` `easeOutBack` unhide pop-out animation with live cutout reveal, sparkles, wave & simultaneous GPU camo morph back to your chosen coat
+- `MossyRoamer.swingBottom('.carousel', 0.5)` — hangs forward-facing from a card's bottom edge with raised fists & performs a damped pendulum swing before dropping cleanly
+- `MossyRoamer.blendNow()` / `setChameleon(bool)` / `syncBg()` — exact surface & gradient/image color matching
+- `MossyRoamer.setColor('Sky')` / `setSkinTone('Peach')` / `setOutfit('santahat')` / `setSize(180)` / `pause()` / `resume()` / `destroy()`
 
 ## Blender 5.3 Asset Pipeline
 
@@ -159,7 +164,7 @@ See [unreal/README_UE5.md](./unreal/README_UE5.md) for the UE 5.5 tech evaluatio
 
 ```text
 src/
-  animation/    # AnimationStateMachine (29 states), PersonalityAI
+  animation/    # AnimationStateMachine (incl. peek, climb, swing), PersonalityAI, BehaviorBrain
   audio/        # Web Audio formant voice & foley synthesizer
   core/         # Types, color/skin palettes, persistence, math helpers
   physics/      # CollisionWorld, SoftBodySim, XPBD ClothPatch, TwoBoneIK, ToyPhysics

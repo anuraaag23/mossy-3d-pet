@@ -13,6 +13,11 @@ import { ConfettiParticleSystem } from '../src/scene/ConfettiParticleSystem';
 import { parseEmbedConfig } from '../src/core/embedConfig';
 import { CameraRig } from '../src/scene/CameraRig';
 import { PersonalityAI, computeMoodLabel } from '../src/animation/PersonalityAI';
+import {
+  BehaviorBrain,
+  PokeEscalationTracker,
+  countDistinctTrainedBehaviors,
+} from '../src/animation/BehaviorBrain';
 import { AnimationStateMachine } from '../src/animation/AnimationStateMachine';
 import { applyOfflineDecay, defaultNeeds } from '../src/core/storage';
 import { createSeededRandom } from '../src/core/math';
@@ -576,5 +581,51 @@ describe('CameraRig auto-return to front', () => {
     rig.spin = true;
     for (let i = 0; i < 300; i++) rig.update(1 / 60, cam, false, false);
     expect(rig.isReturningToFront).toBe(false);
+  });
+});
+
+describe('BehaviorBrain & anti-spam poke escalation', () => {
+  it('trains 2,000+ distinct addressable contextual behaviors and avoids immediate repetition', () => {
+    const counts = countDistinctTrainedBehaviors();
+    expect(counts.behaviors).toBeGreaterThanOrEqual(30);
+    expect(counts.totalAddressableOutcomes).toBeGreaterThanOrEqual(2000);
+
+    const brain = new BehaviorBrain();
+    const needs = defaultNeeds();
+    const bond = { interactions: 60, sessions: 5, pets: 20, feeds: 10, plays: 15, pokes: 5, lastSeenAt: 0 };
+    const rng = createSeededRandom(7);
+    const seenIds = new Set<string>();
+    for (let i = 0; i < 40; i++) {
+      seenIds.add(brain.chooseTrainedBehavior(needs, bond, 'morning', rng).behavior.id);
+    }
+    expect(seenIds.size).toBeGreaterThanOrEqual(12);
+
+    expect(brain.answerChat('tell me a story', needs, bond).reply.toLowerCase()).toContain('card');
+    expect(brain.answerChat('sorry for poking', needs, bond).action).toBe('cuddle');
+    expect(brain.answerChat('what bond level are we', needs, bond).reply).toContain('pal');
+    expect(brain.answerChat('hide and seek', needs, bond).command).toBe('peekaboo');
+  });
+
+  it('stays quiet on spaced single clicks and escalates cleanly under continuous rapid poking', () => {
+    const tracker = new PokeEscalationTracker(3.8);
+    const rng = () => 0.99;
+
+    const s1 = tracker.registerPoke(0.0, 'body', rng);
+    const s2 = tracker.registerPoke(5.0, 'body', rng);
+    const s3 = tracker.registerPoke(10.0, 'body', rng);
+    expect(s1.stage).toBe('quiet');
+    expect(s1.express).toBe(false);
+    expect(s2.stage).toBe('quiet');
+    expect(s2.express).toBe(false);
+    expect(s3.stage).toBe('quiet');
+    expect(s3.shouldCry).toBe(false);
+    expect(s3.shouldEscape).toBe(false);
+
+    tracker.reset();
+    const stages: string[] = [];
+    for (let i = 0; i < 7; i++) {
+      stages.push(tracker.registerPoke(20 + i * 0.3, 'stomach', rng).stage);
+    }
+    expect(stages).toEqual(['quiet', 'quiet', 'notice', 'notice', 'annoyed', 'annoyed', 'meltdown']);
   });
 });
