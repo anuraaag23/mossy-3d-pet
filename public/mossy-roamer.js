@@ -1545,7 +1545,7 @@
       if (r.top <= 120 || r.top >= window.innerHeight - 80 || r.width <= 80) return false;
       const d = Math.hypot(r.left + r.width * 0.5 - myCxAuto, r.top - myCyAuto);
       // ONLY grab text on the current card or an adjacent neighboring ledge (never teleport across the screen!)
-      return d <= 230;
+      return d <= 130;
     });
     if (textTargets.length > 0 && Math.random() < 0.22) {
       const tx = textTargets[Math.floor(Math.random() * textTargets.length)];
