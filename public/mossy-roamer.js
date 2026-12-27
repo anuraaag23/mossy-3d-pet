@@ -500,39 +500,84 @@
     }, durationMs);
   };
 
-  // Detect whether left or right side of a card has real open space (not blocked by viewport or sibling card!)
+  // Always snap hiding/peeking to the OUTERMOST card/container edge — never poke out from inside a padded wrapper like .slide inside .carousel!
+  const resolveHideHost = (el) => {
+    if (!(el instanceof Element)) return el;
+    const outer = el.closest('.carousel, .photo-card');
+    if (outer) return outer;
+    if (el.matches('p, h2, h3, span, a, strong, em')) {
+      const parentCard = el.closest('.card, header, .carousel, .photo-card');
+      if (parentCard) return parentCard;
+    }
+    return el;
+  };
+
+  // Detect whether left or right side of a card has real open space (not blocked by viewport, sibling card, or enclosing panel!)
   const hasSideClearance = (el, side) => {
-    const r = el.getBoundingClientRect();
-    if (side === 'left' && r.left < SIZE * 0.62) return false;
-    if (side === 'right' && window.innerWidth - r.right < SIZE * 0.62) return false;
-    const testX = side === 'left' ? r.left - 34 : r.right + 34;
-    const testY = r.top + r.height * 0.45;
-    const blockers = document.elementsFromPoint(clamp(testX, 1, window.innerWidth - 1), clamp(testY, 1, window.innerHeight - 1));
+    const target = resolveHideHost(el);
+    if (!(target instanceof Element)) return false;
+    const r = target.getBoundingClientRect();
+    const minRoom = Math.max(66, Math.round(SIZE * 0.56));
+    if (r.height < Math.max(92, Math.round(SIZE * 0.58))) return false;
+    if (side === 'left' && r.left < minRoom) return false;
+    if (side === 'right' && window.innerWidth - r.right < minRoom) return false;
+    const probesX = [12, 28, Math.round(SIZE * 0.34), Math.round(SIZE * 0.54)];
+    const probesY = [r.top + r.height * 0.32, r.top + r.height * 0.66];
+    for (const off of probesX) {
+      const testX = clamp(side === 'left' ? r.left - off : r.right + off, 1, window.innerWidth - 1);
+      for (const py of probesY) {
+        const testY = clamp(py, 1, window.innerHeight - 1);
+        const blockers = document.elementsFromPoint(testX, testY);
+        for (const b of blockers) {
+          if (b === iframe || b === peekBubble || b === target || b === document.body || b === document.documentElement) continue;
+          if (b.tagName === 'MAIN' || b.classList?.contains('wrap') || b.classList?.contains('grid')) continue;
+          if (b.matches && b.matches('.card, .photo-card, img, .carousel, .slide, .page-switcher, .controls, header, h1')) {
+            return false;
+          }
+        }
+      }
+    }
+    return true;
+  };
+
+  // Detect whether the top edge of a card has enough vertical clearance to hide/peek cleanly without clipping UI or viewport top
+  const hasTopClearance = (el, ratio = 0.5) => {
+    const target = resolveHideHost(el);
+    if (!(target instanceof Element)) return false;
+    const r = target.getBoundingClientRect();
+    const needTop = Math.round(SIZE * (0.62 + getHatLift())) + 16;
+    if (r.width < Math.max(90, Math.round(SIZE * 0.65))) return false;
+    if (r.top < needTop) return false;
+    const testX = clamp(r.left + r.width * ratio, 1, window.innerWidth - 1);
+    const testY = clamp(r.top - Math.round(SIZE * 0.38), 1, window.innerHeight - 1);
+    const blockers = document.elementsFromPoint(testX, testY);
     for (const b of blockers) {
-      if (b === iframe || b === peekBubble || b === el || b === document.body || b === document.documentElement) continue;
-      if (b.matches && b.matches('.card, .photo-card, img, .carousel, .slide, main > *')) {
-        if (b.contains(el)) continue;
+      if (b === iframe || b === peekBubble || b === target || b === document.body || b === document.documentElement) continue;
+      if (b.tagName === 'MAIN' || b.classList?.contains('wrap') || b.classList?.contains('grid')) continue;
+      if (b.matches && b.matches('.card, .photo-card, img, .carousel, .slide, .page-switcher, header, h1')) {
         return false;
       }
     }
     return true;
   };
 
-  const choosePeekSide = (el, requested) => {
-    if (requested === 'top') return 'top';
+  // Returns 'left' | 'right' | 'top' ONLY if that spot truly has room — otherwise returns null (never force a broken peek!)
+  const choosePeekSide = (el, requested, ratio = 0.5) => {
+    if (requested === 'top') {
+      return hasTopClearance(el, ratio) ? 'top' : null;
+    }
     if ((requested === 'left' || requested === 'right') && hasSideClearance(el, requested)) {
       return requested;
     }
-    // Requested side is blocked or unspecified — pick whichever open edge has real breathing room!
     const leftOk = hasSideClearance(el, 'left');
     const rightOk = hasSideClearance(el, 'right');
     if (leftOk && !rightOk) return 'left';
     if (rightOk && !leftOk) return 'right';
     if (leftOk && rightOk) {
-      const r = el.getBoundingClientRect();
+      const r = resolveHideHost(el).getBoundingClientRect();
       return r.left > window.innerWidth - r.right ? 'left' : 'right';
     }
-    return 'top';
+    return hasTopClearance(el, ratio) ? 'top' : null;
   };
 
   /**
@@ -701,20 +746,25 @@
    *   4. Tucks behind the card border and peeks out!
    */
   const hideBehind = (target, side, ratio = 0.48, withCamo = true, forceSide = false, immediate = false) => {
-    if (destroyed || mode === 'drag') return;
-    const el =
+    if (destroyed || mode === 'drag') return false;
+    const rawEl =
       (typeof target === 'string' ? document.querySelector(target) : target) ||
       currentPerch ||
       getVisiblePerches().find((e) => e.matches('.card, .photo-card, img, .carousel, .slide.active')) ||
       getVisiblePerches()[0];
-    if (!el) return;
+    if (!rawEl) return false;
 
-    const chosenSide = forceSide && (side === 'left' || side === 'right' || side === 'top') ? side : choosePeekSide(el, side);
+    const el = resolveHideHost(rawEl);
+    const chosenSide = forceSide && (side === 'left' || side === 'right' || side === 'top') ? side : choosePeekSide(el, side, ratio);
+    if (!chosenSide) {
+      // Not enough room to hide or peek cleanly here — do NOT clip awkwardly!
+      return false;
+    }
     const seq = ++hideSeq;
 
     if (immediate || reducedMotion) {
       startHideClipPose(el, chosenSide, ratio, withCamo, side !== undefined);
-      return;
+      return true;
     }
 
     const r = el.getBoundingClientRect();
@@ -745,7 +795,7 @@
 
     if (mode === 'hide' && hideState && hideState.el === el && hideState.side === chosenSide) {
       startHideClipPose(el, chosenSide, ratio, withCamo, side !== undefined);
-      return;
+      return true;
     }
 
     if (onThisCard) {
@@ -758,6 +808,7 @@
         walkThenPeek();
       });
     }
+    return true;
   };
 
   const popOutFromHide = (line = '') => {
@@ -812,12 +863,15 @@
     startGravityDrop(kickX, -145);
   };
 
-  // Detect if Mossy was dragged and released near ANY card edge OR right inside the gap BETWEEN two cards!
+  // Detect if Mossy was dragged and released near ANY outer card edge OR right inside the gap BETWEEN two cards!
   const findNearbyCardSide = (cx, cy) => {
-    const cards = Array.from(document.querySelectorAll('.card, .photo-card, img, .carousel, .slide.active, [data-mossy-perch]'));
+    const seen = new Set();
+    const rawCards = Array.from(document.querySelectorAll('.card, .photo-card, .carousel, img, .slide.active, [data-mossy-perch]'));
     let best = null;
-    for (const el of cards) {
-      if (el === iframe || el.hasAttribute('data-mossy-skip')) continue;
+    for (const rawEl of rawCards) {
+      const el = resolveHideHost(rawEl);
+      if (seen.has(el) || el === iframe || el.hasAttribute('data-mossy-skip')) continue;
+      seen.add(el);
       const r = el.getBoundingClientRect();
       if (r.width < 80 || r.height < 48) continue;
       if (cy < r.top - 12 || cy > r.bottom + 10) continue;
@@ -1389,8 +1443,11 @@
     const hideAfterPause = (el) => {
       window.setTimeout(() => {
         if (destroyed || mode !== 'idle' || Date.now() < userPlayUntil) return;
-        const side = choosePeekSide(el);
-        hideBehind(el, side, side === 'top' ? 0.5 : 0.46, chameleonEnabled);
+        const hostEl = resolveHideHost(el);
+        const side = choosePeekSide(hostEl);
+        if (side) {
+          hideBehind(hostEl, side, side === 'top' ? 0.5 : 0.46, chameleonEnabled);
+        }
       }, 720);
     };
     if (firstLanding && firstLanding !== currentPerch) {
@@ -1570,11 +1627,14 @@
       return;
     }
 
-    // 20% chance: hide behind the card choosing only a side with real open clearance!
+    // 20% chance: hide behind the card ONLY if an outer edge (or top) genuinely has open clearance!
     if (currentPerch && Math.random() < 0.20) {
-      const side = choosePeekSide(currentPerch);
-      hideBehind(currentPerch, side, side === 'top' ? 0.5 : 0.44, chameleonEnabled);
-      return;
+      const hostEl = resolveHideHost(currentPerch);
+      const side = choosePeekSide(hostEl);
+      if (side) {
+        hideBehind(hostEl, side, side === 'top' ? 0.5 : 0.44, chameleonEnabled);
+        return;
+      }
     }
 
     // 14% chance: hide right here like a chameleon!
@@ -1712,6 +1772,37 @@
     }, 1200);
   });
 
+  // Pick the best visible OUTER card edge that genuinely has open side-peek clearance!
+  const peekBest = (withCamo = chameleonEnabled) => {
+    if (destroyed || mode === 'drag') return false;
+    const seen = new Set();
+    const raw = Array.from(document.querySelectorAll('.card, .photo-card, .carousel, [data-mossy-perch]'));
+    const myCx = curX + FRAME_W / 2;
+    const myCy = curY + FRAME_H - FOOT_OFFSET;
+    let best = null;
+    for (const rEl of raw) {
+      const el = resolveHideHost(rEl);
+      if (seen.has(el) || el === iframe || el.hasAttribute('data-mossy-skip')) continue;
+      seen.add(el);
+      const r = el.getBoundingClientRect();
+      if (r.bottom < 80 || r.top > window.innerHeight - 60) continue;
+      for (const side of ['right', 'left']) {
+        if (!hasSideClearance(el, side)) continue;
+        const edgeX = side === 'left' ? r.left : r.right;
+        const dist = Math.hypot(edgeX - myCx, r.top + r.height * 0.44 - myCy);
+        if (!best || dist < best.dist) best = { el, side, dist };
+      }
+    }
+    if (best) {
+      return hideBehind(best.el, best.side, 0.44, withCamo, true, false);
+    }
+    if (currentPerch && hasTopClearance(currentPerch, 0.5)) {
+      return hideBehind(currentPerch, 'top', 0.5, withCamo, true, false);
+    }
+    send('say', 'No room to peek here!', 1.5);
+    return false;
+  };
+
   window.MossyRoamer = {
     goTo,
     walkTo: (target, ratioX = 0.5) => {
@@ -1719,6 +1810,7 @@
       if (el) walkAlongSurface(el, clamp(ratioX, 0.12, 0.88), WALK_SPEED);
     },
     hideBehind,
+    peekBest,
     climbText: grabAndClimb,
     popOut: popOutFromHide,
     hopRandom: () => {
