@@ -1478,7 +1478,7 @@ export class MossyEngine {
     this.act = a;
     this.actStart = this.simTime;
     this.actUntil = this.simTime + duration;
-    this.nextThinkAt = this.actUntil + rand(1.6, 3.8);
+    this.nextThinkAt = this.actUntil + rand(1.1, 2.2);
     this.hudTimer = 0;
     this.cookieMesh.visible = a === 'eat';
     this.sneezedThisAct = false;
@@ -1933,7 +1933,7 @@ export class MossyEngine {
     e.stopPropagation();
   };
 
-  private markUserPlaying(durationSec = 16): void {
+  private markUserPlaying(durationSec = 4.8): void {
     this.userPlayUntil = Math.max(this.userPlayUntil, this.simTime + durationSec);
     this.nextThinkAt = Math.max(this.nextThinkAt, this.userPlayUntil);
     if (this.isWidget && window.parent !== window) {
@@ -1991,7 +1991,7 @@ export class MossyEngine {
       this.say('Hmph! Too rough! Leaving...', 2.1);
       return;
     }
-    this.markUserPlaying(16);
+    this.markUserPlaying(4.8);
     if (this.isWidget && window.parent !== window) {
       window.parent.postMessage({ mossyEvent: 'rightClick' }, '*');
     }
@@ -2123,7 +2123,7 @@ export class MossyEngine {
       press.wasPeeking = wasPeeking;
       const camDir = this.studio.camera.getWorldDirection(new THREE.Vector3());
       this.dragPlane.setFromNormalAndCoplanarPoint(camDir, hit.point);
-      this.markUserPlaying(10);
+      this.markUserPlaying(4.5);
     }
     this.press = press;
   };
@@ -2334,7 +2334,7 @@ export class MossyEngine {
         this.sound.playSurprised();
         this.say('Whoa... too shaky! Hiding!', 2.2);
       } else {
-        this.markUserPlaying(16);
+        this.markUserPlaying(4.8);
       }
       return;
     }
@@ -2387,7 +2387,7 @@ export class MossyEngine {
       this.say(troubledNow ? 'Hey! Too much poking! Hiding!' : 'Aww, stop poking me... *sniff*', 2.4);
       return;
     }
-    this.markUserPlaying(16);
+    this.markUserPlaying(4.8);
 
     if (this.simTime - this.lastTapTime < 0.3) {
       this.lastTapTime = 0;
@@ -2812,7 +2812,7 @@ export class MossyEngine {
         this.running = false;
         this.hasMoveTarget = false;
         this.startAction('idle', 0);
-        this.nextThinkAt = this.simTime + rand(2.2, 5.0);
+        this.nextThinkAt = this.simTime + rand(1.2, 2.4);
       }
     }
 
@@ -2825,7 +2825,7 @@ export class MossyEngine {
       this.simTime > this.nextThinkAt &&
       this.pos.y < 0.06
     ) {
-      this.nextThinkAt = this.simTime + rand(3.5, 6.5);
+      this.nextThinkAt = this.simTime + rand(1.8, 3.4);
       const decision = this.ai.chooseNext(this.needs, this.traits, this.cameraRig.walkLimitX);
       if (decision.spawnBall) {
         this.api.play();

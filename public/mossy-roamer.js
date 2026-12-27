@@ -50,7 +50,7 @@
   let EFFECTIVE_ZOOM = initM.effZoom;
   const THEME = ds.theme || 'light';
   const SELECTOR = ds.perch || 'h1, h2, h3, img, .card, .slide.active, [data-mossy-perch]';
-  const INTERVAL_MS = Math.max(4500, Number(ds.interval) || 6800);
+  const INTERVAL_MS = Math.max(2200, Number(ds.interval) || 3200);
   let FOOT_OFFSET = initM.footOff;
   const CHAMELEON_DEFAULT = ds.chameleon !== '0' && ds.chameleon !== 'false';
   const ORIGIN = (() => {
@@ -396,7 +396,7 @@
     clearTimeout(camoTimer);
     camoTimer = window.setTimeout(() => {
       if (!destroyed && camouflaged && mode === 'idle') reveal();
-    }, 4200 + Math.random() * 1800);
+    }, 3000 + Math.random() * 1200);
     return hex;
   };
 
@@ -681,7 +681,7 @@
     clearTimeout(camoTimer);
     camoTimer = window.setTimeout(() => {
       if (!destroyed && mode === 'hide') popOutFromHide('Aha! Peekaboo!');
-    }, 5200 + Math.random() * 2500);
+    }, 3800 + Math.random() * 1600);
   };
 
   /** Step physically down off the card corner onto the side hiding area before sneaking behind to peek! */
@@ -1410,7 +1410,7 @@
     animRaf = requestAnimationFrame(step);
   };
 
-  const extendUserPlay = (ms = 10000) => {
+  const extendUserPlay = (ms = 4500) => {
     if (Date.now() < troubledUntil) return;
     userPlayUntil = Math.max(userPlayUntil, Date.now() + ms);
     scheduleNext();
@@ -1501,11 +1501,11 @@
     const msg = e.data;
     if (!msg || !msg.mossyEvent) return;
     if (msg.mossyEvent === 'userPlay') {
-      extendUserPlay(msg.durationMs || 10000);
+      extendUserPlay(Math.min(5500, msg.durationMs || 4500));
     } else if (msg.mossyEvent === 'troubled') {
       escapeWhenTroubled(msg.reason);
     } else if (msg.mossyEvent === 'dragStart') {
-      extendUserPlay(10000);
+      extendUserPlay(4500);
       hideSeq++;
       stopMotion();
       if (hideState) clearHideClip();
@@ -1549,7 +1549,7 @@
     } else if (msg.mossyEvent === 'peekTouched') {
       dropFromPeek();
     } else if (msg.mossyEvent === 'rightClick') {
-      extendUserPlay(16000);
+      extendUserPlay(5000);
       if (mode === 'hide' || hideState) {
         dropFromPeek();
       }
@@ -1575,12 +1575,10 @@
     }
   });
 
-  // --- Autonomous Roaming (Walk on Current Surface OR Walk-to-Edge & Jump OR Chameleon Hide!) ---
+  // --- Autonomous Roaming (Lively Walk, Hop, Climb, Peek & Chameleon Hide!) ---
   const autonomousTick = () => {
-    if (paused || mode !== 'idle' || destroyed || isMobile()) return;
-    if (camouflaged) return;
-    // Stay right with the user while actively playing — don't leave unless troubled!
-    if (Date.now() < userPlayUntil) return;
+    if (paused || destroyed || isMobile()) return false;
+    if (mode !== 'idle' || camouflaged || Date.now() < userPlayUntil) return 'retry';
 
     // 32% chance: stroll calmly at natural speed across the current ledge!
     if (currentPerch && Math.random() < 0.34) {
@@ -1621,9 +1619,14 @@
       send('autoOutfit');
     }
 
-    // 10% rare spontaneous startled/fear reaction keeping personality expressive
+    // 10% rare spontaneous startled/fear reaction followed quickly by a playful hop (never freeze in place!)
     if (currentPerch && Math.random() < 0.10) {
       send('roamFall', 'fear');
+      window.setTimeout(() => {
+        if (!destroyed && !paused && mode === 'idle' && Date.now() >= userPlayUntil) {
+          window.MossyRoamer?.hopRandom();
+        }
+      }, 950);
       return;
     }
 
@@ -1688,14 +1691,17 @@
   window.addEventListener('resize', syncScroll, { passive: true });
   document.addEventListener('pointerenter', onHover, true);
 
-  const scheduleNext = () => {
+  const scheduleNext = (overrideMs) => {
     clearTimeout(autoTimer);
     if (paused || destroyed || reducedMotion) return;
-    const calmJitter = Math.round(Math.random() * 2400);
+    const delay =
+      overrideMs !== undefined
+        ? overrideMs
+        : INTERVAL_MS + Math.round(Math.random() * 1200);
     autoTimer = window.setTimeout(() => {
-      autonomousTick();
-      scheduleNext();
-    }, INTERVAL_MS + calmJitter);
+      const res = autonomousTick();
+      scheduleNext(res === 'retry' ? 1200 : undefined);
+    }, delay);
   };
 
   // Walk calmly along the bottom floor to find the nearest climbable card/ledge before climbing!
@@ -1769,7 +1775,7 @@
         send('wave');
         scheduleNext();
       }
-    }, 1200);
+    }, 700);
   });
 
   // Pick the best visible OUTER card edge that genuinely has open side-peek clearance!
@@ -1828,7 +1834,7 @@
     drop: () => startGravityDrop(0, -120),
     do: (cmd, arg) => {
       if (cmd && cmd !== 'say' && cmd !== 'roamPeek' && cmd !== 'roamGrab' && cmd !== 'roamFall' && cmd !== 'envLight') {
-        extendUserPlay(10000);
+        extendUserPlay(4500);
       }
       send(cmd, arg);
     },
