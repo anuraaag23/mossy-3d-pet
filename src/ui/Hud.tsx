@@ -30,6 +30,7 @@ export const Hud: React.FC<HudProps> = ({
     { label: 'Love', value: hud.needs.love, color: hud.needs.love < 0.35 ? '#f472b6' : '#fb7185' },
   ];
 
+  const isCompactWidget = hud.isWidget && window.innerWidth <= 200;
   const clampedX = hud.isWidget
     ? Math.max(72, Math.min(window.innerWidth - 72, hud.speechScreenX))
     : Math.max(150, Math.min(window.innerWidth - 260, hud.speechScreenX));
@@ -108,9 +109,13 @@ export const Hud: React.FC<HudProps> = ({
 
       {hud.speech && (
         <div
-          className="mossy-bubble"
+          className={isCompactWidget ? 'mossy-bubble mossy-bubble--compact' : 'mossy-bubble'}
           role="status"
-          style={{ left: `${clampedX}px`, top: `${clampedY}px` }}
+          style={
+            isCompactWidget
+              ? { top: '4px' }
+              : { left: `${clampedX}px`, top: `${clampedY}px` }
+          }
         >
           {hud.speech}
         </div>

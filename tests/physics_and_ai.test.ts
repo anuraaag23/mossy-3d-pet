@@ -122,7 +122,7 @@ describe('BubbleParticleSystem & ConfettiParticleSystem', () => {
 describe('parseEmbedConfig', () => {
   it('parses transparent #widget mode and URL customization options safely', () => {
     const cfg = parseEmbedConfig(
-      '?color=sky&skin=Cream&outfit=hoodie&quality=eco&density=0.6&theme=dark&auto=0&spin=1&greet=Hello!',
+      '?color=sky&skin=Cream&outfit=hoodie&quality=eco&density=0.6&theme=dark&auto=0&spin=1&zoom=1.35&greet=Hello!',
       '#widget',
     );
     expect(cfg).toEqual({
@@ -135,6 +135,7 @@ describe('parseEmbedConfig', () => {
       theme: 'dark',
       autoBehavior: false,
       spin: true,
+      zoom: 1.35,
       greet: 'Hello!',
     });
 

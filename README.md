@@ -111,7 +111,31 @@ See [examples/embed.html](./examples/embed.html) for a complete working demo wit
 | `greet` | text or `0`/`none` | Custom greeting bubble (`#widget` defaults to silent) |
 | `auto` | `0` / `1` | Toggle autonomous wandering |
 | `spin` | `1` | Enable gentle turntable spin |
+| `zoom` | `0.65`–`1.9` | Camera zoom (`1.35` recommended for tiny `120–160px` roaming boxes) |
 | `theme` | `auto`, `light`, `dark` | Theme preference |
+
+### Roaming Website Mascot (`mossy-roamer.js`)
+
+Make a tiny **`148px`** Mossy hop across your headings, cards, images, and slides with **one script tag** (zero layout blocking — `pointer-events` stays strictly on Mossy's box):
+
+![Mossy Roaming Mascot perched on a headline](./docs/media/mossy_roam.png)
+
+```html
+<script
+  src="https://your-site.com/mossy/mossy-roamer.js"
+  data-mossy-src="https://your-site.com/mossy/"
+  data-color="Lime"
+  data-size="148"
+  data-zoom="1.35"
+  data-perch="h1, .card, img, .slide.active"
+></script>
+```
+
+Try the interactive sample page at [examples/roam-demo.html](./examples/roam-demo.html) or control live via `window.MossyRoamer`:
+- `MossyRoamer.goTo('#photo-1', 'sit')` — jump along a parabolic arc and land sitting on an element
+- `MossyRoamer.hopRandom()` — hop to another visible perch
+- `MossyRoamer.do('backflip' | 'bubbles' | 'party' | 'wave')` — trigger any action
+- `MossyRoamer.setColor('Sky')` / `setOutfit('scarf')` / `pause()` / `resume()` / `destroy()`
 
 ## Blender 5.3 Asset Pipeline
 

@@ -20,6 +20,7 @@ export interface EmbedConfig {
   theme?: ThemeMode;
   autoBehavior?: boolean;
   spin?: boolean;
+  zoom?: number;
   greet?: string | null;
 }
 
@@ -79,6 +80,12 @@ export function parseEmbedConfig(search: string, hash: string): EmbedConfig {
 
   const rawSpin = params.get('spin')?.trim().toLowerCase();
   if (rawSpin === '1' || rawSpin === 'true') cfg.spin = true;
+
+  const rawZoom = params.get('zoom');
+  if (rawZoom !== null && rawZoom.trim() !== '') {
+    const parsedZoom = Number(rawZoom);
+    if (Number.isFinite(parsedZoom)) cfg.zoom = clamp(parsedZoom, 0.65, 1.9);
+  }
 
   const rawGreet = params.get('greet');
   if (rawGreet !== null) {

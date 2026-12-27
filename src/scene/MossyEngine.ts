@@ -237,6 +237,7 @@ export class MossyEngine {
   private resizeObserver: ResizeObserver;
   private disposed = false;
   private readonly isWidget: boolean;
+  private roamFacing: -1 | 0 | 1 = 0;
   private wardrobeLoaded = false;
   private wardrobeLoading: Promise<void> | null = null;
   private readonly initialGreetOverride: string | null | undefined;
@@ -276,6 +277,7 @@ export class MossyEngine {
     this.skinTone = embed.skin ?? loadSkinTone();
     this.outfit = embed.outfit ?? (this.isWidget ? 'none' : loadOutfit());
     if (embed.spin) this.cameraRig.spin = true;
+    if (embed.zoom !== undefined) this.cameraRig.setInitialZoom(embed.zoom);
 
     const preset = QUALITY_PRESETS[this.settings.quality];
 
@@ -2064,9 +2066,26 @@ export class MossyEngine {
   };
 
   private handleMessage = (e: MessageEvent): void => {
-    const data = e.data as { petCmd?: keyof MossyCommandApi; arg?: unknown } | null;
+    const data = e.data as { petCmd?: keyof MossyCommandApi | 'face' | 'roamRun'; arg?: unknown } | null;
     if (e.source !== window.parent || !data?.petCmd) return;
     const cmd = data.petCmd;
+    if (cmd === 'face') {
+      if (data.arg === -1 || data.arg === 0 || data.arg === 1) this.roamFacing = data.arg;
+      return;
+    }
+    if (cmd === 'roamRun') {
+      if (data.arg) {
+        this.wake(true);
+        this.running = true;
+        this.hasMoveTarget = false;
+        this.startAction('run', 2.4);
+      } else {
+        this.running = false;
+        this.roamFacing = 0;
+        if (this.act === 'run') this.startAction('idle', 0);
+      }
+      return;
+    }
     if (cmd === 'setColor' && typeof data.arg === 'string' && data.arg in FUR_PALETTES) {
       this.api.setColor(data.arg as FurColorName);
     } else if (cmd === 'setSkinTone' && typeof data.arg === 'string' && data.arg in SKIN_TONES) {
@@ -2075,7 +2094,7 @@ export class MossyEngine {
       this.api.setOutfit(data.arg as OutfitId);
     } else if (cmd === 'say' && typeof data.arg === 'string') {
       this.api.say(data.arg);
-    } else if (typeof this.api[cmd] === 'function' && cmd !== 'onAsk') {
+    } else if (cmd !== 'onAsk' && typeof this.api[cmd] === 'function') {
       (this.api[cmd] as () => void)();
     }
   };
@@ -2303,8 +2322,13 @@ export class MossyEngine {
       }
 
       this.vel.y -= 18.5 * dt;
-      this.pos.x = clamp(this.pos.x + this.vel.x * dt, -this.cameraRig.walkLimitX - 0.5, this.cameraRig.walkLimitX + 0.5);
-      this.pos.z = clamp(this.pos.z + this.vel.z * dt, -1.8, 1.8);
+      if (this.isWidget && !this.settings.autoBehavior) {
+        this.pos.x = clamp(this.pos.x + this.vel.x * dt, -0.10, 0.10);
+        this.pos.z = clamp(this.pos.z + this.vel.z * dt, -0.15, 0.15);
+      } else {
+        this.pos.x = clamp(this.pos.x + this.vel.x * dt, -this.cameraRig.walkLimitX - 0.5, this.cameraRig.walkLimitX + 0.5);
+        this.pos.z = clamp(this.pos.z + this.vel.z * dt, -1.8, 1.8);
+      }
       this.pos.y += this.vel.y * dt;
 
       if (this.pos.y <= 0) {
@@ -2328,6 +2352,7 @@ export class MossyEngine {
 
     if (this.act === 'angry') wantFace = camFace + Math.PI * 0.85;
     if (this.act === 'dizzy') wantFace = camFace + Math.sin((this.simTime - this.actStart) * 6.5) * 0.72;
+    if (this.roamFacing !== 0) wantFace = camFace + this.roamFacing * 0.72;
     const turnErr = wrapAngle(wantFace - this.faceYaw);
     if (!this.cameraRig.spin) {
       this.faceYaw += turnErr * Math.min(1, dt * (this.act === 'idle' || sleeping ? 1.8 : 5.5));

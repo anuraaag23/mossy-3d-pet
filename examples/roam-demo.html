@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Mossy Roamer — Website Mascot Demo</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', system-ui, sans-serif;
+        background: linear-gradient(155deg, #f0fdf4 0%, #e0f2fe 52%, #fef9c3 100%);
+        color: #0f172a;
+        padding: 132px 28px 82px;
+      }
+      .wrap {
+        max-width: 980px;
+        margin: 0 auto;
+        display: flex;
+        flex-direction: column;
+        gap: 28px;
+      }
+      h1 {
+        margin: 0;
+        font-size: clamp(32px, 5vw, 52px);
+        letter-spacing: -0.03em;
+        background: rgba(255, 255, 255, 0.78);
+        display: inline-block;
+        padding: 16px 28px;
+        border-radius: 22px;
+        box-shadow: 0 14px 40px rgba(15, 23, 42, 0.08);
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+        gap: 28px;
+        margin-top: 0;
+      }
+      .card {
+        background: rgba(255, 255, 255, 0.88);
+        padding: 26px;
+        border-radius: 24px;
+        box-shadow: 0 16px 42px rgba(15, 23, 42, 0.08);
+      }
+      .photo-card {
+        border-radius: 24px;
+        overflow: hidden;
+        box-shadow: 0 16px 42px rgba(15, 23, 42, 0.12);
+        background: #fff;
+      }
+      .photo-card img {
+        display: block;
+        width: 100%;
+        height: 100%;
+        min-height: 176px;
+        object-fit: cover;
+      }
+      .carousel {
+        background: rgba(15, 23, 42, 0.92);
+        color: #fff;
+        padding: 22px 24px;
+        border-radius: 28px;
+        box-shadow: 0 22px 54px rgba(15, 23, 42, 0.22);
+      }
+      .slide {
+        padding: 22px 24px;
+        border-radius: 18px;
+        font-size: 20px;
+        font-weight: 600;
+        display: none;
+      }
+      .slide.active {
+        display: block;
+      }
+      .controls {
+        position: fixed;
+        left: 50%;
+        bottom: 14px;
+        transform: translateX(-50%);
+        display: flex;
+        flex-wrap: nowrap;
+        white-space: nowrap;
+        justify-content: center;
+        gap: 6px;
+        padding: 7px 10px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.86);
+        backdrop-filter: blur(18px);
+        box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
+        z-index: 9998;
+      }
+      button {
+        border: 0;
+        padding: 7px 12px;
+        border-radius: 999px;
+        background: #0f172a;
+        color: #fff;
+        font: inherit;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      button.alt {
+        background: #16a34a;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="wrap">
+      <header>
+        <h1 id="hero-title" data-mossy-say="Nice headline! Mind if I sit here?">Your Living Website</h1>
+      </header>
+
+      <section class="grid">
+        <article class="card" id="card-1" data-mossy-say="Comfy card!">
+          <h2>Interactive Cards</h2>
+          <p>Mossy hops smoothly along real parabolic arcs and rides perched on top as you scroll.</p>
+        </article>
+        <article class="card" id="card-2" data-mossy-say="Hover images too!">
+          <h2>Non-Blocking</h2>
+          <p>Pointer events apply only to Mossy's tiny 150px transparent box — every link and button works normally.</p>
+        </article>
+        <div class="photo-card">
+          <img
+            id="photo-1"
+            alt="Sunset gradient artwork"
+            data-mossy-say="Ooh, pretty colors!"
+            src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='640' height='360'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop stop-color='%23f97316'/%3E%3Cstop offset='0.5' stop-color='%23ec4899'/%3E%3Cstop offset='1' stop-color='%236366f1'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='640' height='360' fill='url(%23g)'/%3E%3Ccircle cx='490' cy='120' r='56' fill='%23fef08a' opacity='0.85'/%3E%3C/svg%3E"
+          />
+        </div>
+      </section>
+
+      <section class="carousel">
+        <div class="slide active" data-mossy-say="Slide 1 — welcome!" style="background:linear-gradient(120deg,#0284c7,#38bdf8)">
+          Slide 1: Jump onto slides when users switch pages!
+        </div>
+        <div class="slide" data-mossy-say="Slide 2 — backflip time!" style="background:linear-gradient(120deg,#7c3aed,#c084fc)">
+          Slide 2: Smooth real-time GPU color morphing across 8 shades.
+        </div>
+        <div class="slide" data-mossy-say="Slide 3 — party!!" style="background:linear-gradient(120deg,#ea580c,#fbbf24)">
+          Slide 3: Confetti, soap bubbles, crying tears &amp; backflips!
+        </div>
+        <div style="margin-top:14px;display:flex;gap:8px">
+          <button onclick="showSlide(-1)">← Prev Slide</button>
+          <button onclick="showSlide(1)">Next Slide →</button>
+        </div>
+      </section>
+    </main>
+
+    <div class="controls">
+      <button class="alt" onclick="MossyRoamer.hopRandom()">Hop Random</button>
+      <button onclick="MossyRoamer.goTo('#hero-title', 'wave')">Title</button>
+      <button onclick="MossyRoamer.goTo('#photo-1', 'sit')">Sit on Image</button>
+      <button onclick="MossyRoamer.do('backflip')">Backflip</button>
+      <button onclick="MossyRoamer.do('bubbles')">Bubbles</button>
+      <button onclick="MossyRoamer.do('party')">Party</button>
+      <button onclick="MossyRoamer.setColor('Sky')">Sky</button>
+      <button onclick="MossyRoamer.setColor('Berry')">Berry</button>
+      <button onclick="MossyRoamer.setColor('Lime')">Lime</button>
+      <button onclick="togglePause(this)">Pause</button>
+    </div>
+
+    <script>
+      let slideIdx = 0;
+      const slides = Array.from(document.querySelectorAll('.slide'));
+      function showSlide(dir) {
+        slides[slideIdx].classList.remove('active');
+        slideIdx = (slideIdx + dir + slides.length) % slides.length;
+        const active = slides[slideIdx];
+        active.classList.add('active');
+        window.MossyRoamer?.goTo(active, slideIdx === 1 ? 'backflip' : slideIdx === 2 ? 'party' : 'wave');
+      }
+      let isPaused = false;
+      function togglePause(btn) {
+        isPaused = !isPaused;
+        btn.textContent = isPaused ? 'Resume' : 'Pause';
+        isPaused ? window.MossyRoamer?.pause() : window.MossyRoamer?.resume();
+      }
+    </script>
+
+    <!-- One-line drop-in roaming mascot! Point data-mossy-src to your deployed dist/ URL -->
+    <script
+      src="http://localhost:5173/mossy-roamer.js"
+      data-mossy-src="http://localhost:5173/"
+      data-color="Lime"
+      data-size="148"
+      data-zoom="1.35"
+      data-perch="h1, .card, img, .slide.active"
+      data-interval="5000"
+    ></script>
+  </body>
+</html>
