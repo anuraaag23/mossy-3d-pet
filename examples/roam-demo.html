@@ -464,7 +464,7 @@
       <div class="style-row">
         <div class="style-label">Pet Size</div>
         <div class="size-row">
-          <input id="size-slider" class="size-slider" type="range" min="96" max="260" step="2" value="148" aria-label="Mossy size" oninput="changeSize(this.value)" />
+          <input id="size-slider" class="size-slider" type="range" min="96" max="280" step="2" value="148" aria-label="Mossy size" oninput="changeSize(this.value)" />
           <span id="size-val" class="size-val">148 px</span>
         </div>
       </div>
@@ -653,7 +653,7 @@
       });
 
       function changeSize(val) {
-        const px = Math.max(96, Math.min(260, Number(val) || 148));
+        const px = Math.max(96, Math.min(280, Number(val) || 148));
         document.getElementById('size-val').textContent = `${px} px`;
         window.MossyRoamer?.setSize(px);
       }

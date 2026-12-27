@@ -31,13 +31,13 @@ export class CameraRig {
   }
 
   public setInitialZoom(zoom: number): void {
-    const z = clamp(zoom, 0.62, 3.6);
+    const z = clamp(zoom, 0.62, 4.4);
     this.zoom = z;
     this.targetZoom = z;
   }
 
   public adjustZoom(factor: number): void {
-    this.targetZoom = clamp(this.targetZoom * factor, 0.62, 3.6);
+    this.targetZoom = clamp(this.targetZoom * factor, 0.62, 4.4);
   }
 
   public focusPreset(preset: 'full' | 'face' | 'reset', faceYaw = 0): void {

@@ -34,6 +34,15 @@ export class WardrobeSystem {
   private readonly santaCap: SantaCapCloth;
 
   private activeOutfit: OutfitId = 'none';
+  private visualOutfit: OutfitId = 'none';
+  private wearPhase: 'none' | 'putOn' | 'takeOff' = 'none';
+  private wearT = 1;
+  private wearDur = 0.68;
+  private wearLiftY = 0;
+  private readonly tmpWearMat = new THREE.Matrix4();
+  private readonly tmpWearInv = new THREE.Matrix4();
+  private readonly tmpWearTrans = new THREE.Matrix4();
+  private onTakeOffComplete: (() => void) | null = null;
   private loader = new GLTFLoader();
   private glbLoaded = false;
   private readonly fabricPbr: PbrMapSet;
@@ -409,8 +418,8 @@ export class WardrobeSystem {
     }
   }
 
-  public setOutfit(id: OutfitId): void {
-    this.activeOutfit = id;
+  private applyGroupVisibility(id: OutfitId): void {
+    this.visualOutfit = id;
     const isWinter = id === 'winter';
     const hasScarf = id === 'scarf' || isWinter;
     const hasTee = id === 'tshirt';
@@ -438,6 +447,148 @@ export class WardrobeSystem {
     this.santaCap.setVisible(hasSanta);
   }
 
+  private resetGarmentTransforms(): void {
+    this.wearLiftY = 0;
+    for (const g of [
+      this.scarfGroup,
+      this.tshirtGroup,
+      this.hoodieGroup,
+      this.beanieGroup,
+      this.santaGroup,
+      this.partyHatGroup,
+      this.glassesGroup,
+      this.sneakerLeft,
+      this.sneakerRight,
+    ]) {
+      g.position.set(0, 0, 0);
+      g.rotation.set(0, 0, 0);
+      g.scale.setScalar(1);
+    }
+  }
+
+  public setOutfit(id: OutfitId, animate = false, onTakeOffDone?: () => void): void {
+    const prev = this.activeOutfit;
+    this.activeOutfit = id;
+    this.onTakeOffComplete = onTakeOffDone ?? null;
+
+    if (!animate || prev === id) {
+      this.wearPhase = 'none';
+      this.wearT = 1;
+      this.resetGarmentTransforms();
+      this.applyGroupVisibility(id);
+      if (id === 'none' && this.onTakeOffComplete) {
+        const cb = this.onTakeOffComplete;
+        this.onTakeOffComplete = null;
+        cb();
+      }
+      return;
+    }
+
+    if (id === 'none' && this.visualOutfit !== 'none') {
+      // Animate existing outfit lifting/shrinking off before hiding!
+      this.wearPhase = 'takeOff';
+      this.wearT = 0;
+      this.wearDur = 0.48;
+      return;
+    }
+
+    // Drop/pop the new outfit smoothly onto Mossy!
+    this.resetGarmentTransforms();
+    this.applyGroupVisibility(id);
+    this.wearPhase = 'putOn';
+    this.wearT = 0;
+    this.wearDur = 0.68;
+  }
+
+  public getWearState(): { phase: 'none' | 'putOn' | 'takeOff'; active: OutfitId; visual: OutfitId; progress: number } {
+    return { phase: this.wearPhase, active: this.activeOutfit, visual: this.visualOutfit, progress: this.wearT };
+  }
+
+  public updateWearAnimation(dt: number): void {
+    if (this.wearPhase === 'none') return;
+    this.wearT = Math.min(1, this.wearT + Math.min(dt, 0.05) / this.wearDur);
+    const t = this.wearT;
+    const isHat =
+      this.visualOutfit === 'santahat' ||
+      this.visualOutfit === 'beanie' ||
+      this.visualOutfit === 'partyhat' ||
+      this.visualOutfit === 'winter';
+
+    if (this.wearPhase === 'putOn') {
+      // Smooth ease-out-back overshoot (playful pop + soft settle!)
+      const c1 = 1.70158;
+      const c3 = c1 + 1;
+      const easeBack = 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      const easeOut = 1 - Math.pow(1 - t, 3);
+      const sc = Math.max(0.18, 0.25 + 0.75 * easeBack);
+      const dropY = (1 - easeOut) * (isHat ? 0.56 : 0.24) + Math.sin(t * Math.PI) * (isHat ? 0.05 : 0.02);
+      const wobbleZ = (1 - t) * Math.sin(t * Math.PI * 3.0) * 0.16;
+      this.wearLiftY = isHat ? dropY : dropY * 0.4;
+
+      for (const g of [this.santaGroup, this.beanieGroup, this.partyHatGroup]) {
+        if (!g.visible) continue;
+        g.position.set(0, dropY, 0);
+        g.rotation.set(0, 0, wobbleZ);
+        g.scale.setScalar(Math.max(0.25, 0.55 + 0.45 * easeBack));
+      }
+      for (const g of [this.scarfGroup, this.tshirtGroup, this.hoodieGroup, this.glassesGroup]) {
+        if (!g.visible) continue;
+        g.position.set(0, (1 - easeOut) * 0.18, 0);
+        g.rotation.set(0, 0, wobbleZ * 0.45);
+        g.scale.setScalar(sc);
+      }
+      for (const g of [this.sneakerLeft, this.sneakerRight]) {
+        if (!g.visible) continue;
+        g.position.set(0, (1 - easeOut) * 0.12, 0);
+        g.scale.setScalar(sc);
+      }
+
+      if (t >= 1) {
+        this.wearPhase = 'none';
+        this.resetGarmentTransforms();
+      }
+      return;
+    }
+
+    // Take-off: lift & shrink smoothly upward off Mossy!
+    const easeIn = t * t * (2.2 - 1.2 * t);
+    const liftY = easeIn * (isHat ? 0.52 : 0.22);
+    const sc = Math.max(0.08, 1 - easeIn * 0.88);
+    const tiltZ = -easeIn * 0.24;
+    this.wearLiftY = isHat ? liftY : liftY * 0.35;
+
+    for (const g of [
+      this.santaGroup,
+      this.beanieGroup,
+      this.partyHatGroup,
+      this.scarfGroup,
+      this.tshirtGroup,
+      this.hoodieGroup,
+      this.glassesGroup,
+    ]) {
+      if (!g.visible) continue;
+      g.position.set(0, liftY, 0);
+      g.rotation.set(0, 0, tiltZ);
+      g.scale.setScalar(sc);
+    }
+    for (const g of [this.sneakerLeft, this.sneakerRight]) {
+      if (!g.visible) continue;
+      g.position.set(0, liftY * 0.4, 0);
+      g.scale.setScalar(sc);
+    }
+
+    if (t >= 1) {
+      this.wearPhase = 'none';
+      this.resetGarmentTransforms();
+      this.applyGroupVisibility('none');
+      if (this.onTakeOffComplete) {
+        const cb = this.onTakeOffComplete;
+        this.onTakeOffComplete = null;
+        cb();
+      }
+    }
+  }
+
   public getActiveClothParticleCount(): number {
     let total = 0;
     for (const p of this.clothPatches) {
@@ -454,6 +605,16 @@ export class WardrobeSystem {
     collision: CollisionWorld,
     options: { substeps: number; wind: Vec3Like; time: number; enabled: boolean },
   ): void {
+    this.updateWearAnimation(dt);
+    let capRig = rigWorldMatrix;
+    let capInv = invRigMatrix;
+    if (this.wearPhase !== 'none' && Math.abs(this.wearLiftY) > 1e-4) {
+      this.tmpWearTrans.makeTranslation(0, this.wearLiftY, 0);
+      this.tmpWearMat.multiplyMatrices(rigWorldMatrix, this.tmpWearTrans);
+      this.tmpWearInv.copy(this.tmpWearMat).invert();
+      capRig = this.tmpWearMat;
+      capInv = this.tmpWearInv;
+    }
     for (const p of this.clothPatches) {
       p.step(dt, rigWorldMatrix, invRigMatrix, collision, {
         substeps: options.substeps,
@@ -468,7 +629,7 @@ export class WardrobeSystem {
       // Inter-garment cloth-vs-cloth separation with immediate body/eye/floor re-projection
       resolveCrossClothCollisions(this.clothPatches, 0.055, collision, rigWorldMatrix, invRigMatrix);
     }
-    this.santaCap.step(dt, rigWorldMatrix, invRigMatrix, collision, options);
+    this.santaCap.step(dt, capRig, capInv, collision, options);
   }
 
   public dispose(): void {

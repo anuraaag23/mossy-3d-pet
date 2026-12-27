@@ -19,7 +19,9 @@
   const scriptEl = document.currentScript;
   const ds = (scriptEl && scriptEl.dataset) || {};
   const BASE_URL = (ds.mossySrc || 'http://localhost:5173/').replace(/\/+$/, '') + '/';
-  const FRAME_MULT = 1.92;
+  // Generous dynamic transparent frame (2.25x character size) so wide waves, backflips, tall hats,
+  // confetti, soap bubbles, tears, and soft ground shadows NEVER clip at ANY character size!
+  const FRAME_MULT = 2.25;
   const ZOOM = Math.max(1.05, Number(ds.zoom) || 1.35);
   const CUSTOM_FOOT_OFFSET = ds.footOffset ? Number(ds.footOffset) : 0;
   const computeMetrics = (px) => {
@@ -27,10 +29,10 @@
     const boxH = Math.round(s * 1.08);
     const fw = Math.round(s * FRAME_MULT);
     const fh = Math.round(s * FRAME_MULT);
-    const effZoom = Math.min(3.55, ZOOM * (fh / boxH));
+    const effZoom = Math.min(4.35, ZOOM * (fh / boxH));
     // Exact perspective floor projection matching StudioScene (fov=28°, baseDist=9.5, lookY=-0.14, floorY=-1.62)
     const visibleH = 2 * 9.5 * effZoom * Math.tan((14 * Math.PI) / 180);
-    const floorFrac = Math.max(0.25, Math.min(0.45, 0.5 - 1.475 / visibleH));
+    const floorFrac = Math.max(0.22, Math.min(0.45, 0.5 - 1.475 / visibleH));
     const footOff = CUSTOM_FOOT_OFFSET ? Math.round(CUSTOM_FOOT_OFFSET * (fh / Math.round(148 * 1.72))) : Math.round(fh * floorFrac);
     return { size: s, boxH, fw, fh, effZoom: effZoom.toFixed(3), footOff };
   };
@@ -128,6 +130,8 @@
   let chameleonEnabled = CHAMELEON_DEFAULT;
   let currentColor = COLOR;
   let currentOutfit = OUTFIT;
+  let userOutfitLocked = OUTFIT !== 'none';
+  let autoOutfitCooldown = Date.now() + 9000;
   let camouflaged = false;
   const getHatLift = () =>
     currentOutfit === 'santahat' || currentOutfit === 'partyhat' || currentOutfit === 'beanie' || currentOutfit === 'winter'
@@ -1319,6 +1323,9 @@
       if (mode === 'hide' || hideState) {
         dropFromPeek();
       }
+    } else if (msg.mossyEvent === 'autoOutfit') {
+      currentOutfit = msg.outfit || 'none';
+      if (peekBubble && peekBubble.style.opacity === '1') syncBubblePos();
     } else if (msg.mossyEvent === 'speech') {
       if (mode === 'hide' || hideState) return;
       if (!msg.text) {
@@ -1366,6 +1373,17 @@
       const tx = textTargets[Math.floor(Math.random() * textTargets.length)];
       grabAndClimb(tx, currentPerch && currentPerch !== tx ? currentPerch : null, 0.5);
       return;
+    }
+
+    // Autonomous dress-up during random movement when no user outfit is locked
+    if (
+      !userOutfitLocked &&
+      currentOutfit === 'none' &&
+      Date.now() >= autoOutfitCooldown &&
+      Math.random() < 0.34
+    ) {
+      autoOutfitCooldown = Date.now() + 14000;
+      send('autoOutfit');
     }
 
     // 10% rare spontaneous startled/fear reaction keeping personality expressive
@@ -1558,8 +1576,18 @@
     },
     setOutfit: (id) => {
       currentOutfit = id;
+      userOutfitLocked = id !== 'none';
+      if (!userOutfitLocked) {
+        autoOutfitCooldown = Date.now() + 8500;
+      }
       send('setOutfit', id);
       if (peekBubble && peekBubble.style.opacity === '1') syncBubblePos();
+    },
+    get outfitLocked() {
+      return userOutfitLocked;
+    },
+    get outfit() {
+      return currentOutfit;
     },
     setSize: (nextPx) => {
       const m = computeMetrics(nextPx);

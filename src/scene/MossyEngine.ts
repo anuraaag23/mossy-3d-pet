@@ -159,6 +159,11 @@ export class MossyEngine {
   private furColor: FurColorName;
   private skinTone: SkinToneName;
   private outfit: OutfitId;
+  private userOutfitLocked = false;
+  private autoOutfitActive = false;
+  private autoOutfitRevertAt = 0;
+  private nextAutoOutfitAt = 10.5;
+  private lastAutoOutfitId: OutfitId = 'none';
   private guides: GroomGuideData | null = null;
   private modelSource: 'blender-glb' | 'procedural-fallback' = 'procedural-fallback';
   private gpuRenderer = 'Unknown GPU';
@@ -309,6 +314,9 @@ export class MossyEngine {
     this.furColor = embed.color ?? loadColor();
     this.skinTone = embed.skin ?? loadSkinTone();
     this.outfit = embed.outfit ?? (this.isWidget ? 'none' : loadOutfit());
+    this.userOutfitLocked = this.outfit !== 'none';
+    this.autoOutfitActive = false;
+    this.nextAutoOutfitAt = rand(8.5, 14.0);
     if (embed.spin) this.cameraRig.spin = true;
     if (embed.zoom !== undefined) this.cameraRig.setInitialZoom(embed.zoom);
 
@@ -1386,21 +1394,80 @@ export class MossyEngine {
     this.tuftGroup.visible = !hasBeanie;
   }
 
-  public setOutfit(id: OutfitId): void {
+  private applyVisualOutfit(id: OutfitId, animate: boolean, isAuto = false): void {
     this.outfit = id;
-    saveOutfit(id);
     if (id !== 'none') {
       void this.ensureWardrobeLoaded();
     }
-    this.applyOutfitFurMasks(id);
-    this.wardrobe.setOutfit(id);
     this.hudTimer = 0;
-    this.softBody.addSquashVelocity(1.8);
-    this.sound.playUiTick();
     if (id !== 'none') {
-      this.startAction('giggle', 1.4);
-      if (Math.random() < 0.7) this.say(pick(['Fancy!', 'Ooh, how do I look?', 'So cozy!']), 2.0);
+      this.applyOutfitFurMasks(id);
+      this.wardrobe.setOutfit(id, animate);
+      this.softBody.addSquashVelocity(animate ? 3.8 : 1.8);
+      if (animate) {
+        this.sound.playUiTick();
+        this.emitFx('✨', '#fde047', 4);
+      }
+      if (this.act === 'idle' && !this.roamWalking && this.roamPeek === 'none') {
+        this.startAction('giggle', 1.25);
+      }
+      if (Math.random() < (isAuto ? 0.62 : 0.72)) {
+        this.say(
+          isAuto
+            ? pick(['Trying this on!', 'Ooh, fashion time!', 'Fancy fit!'])
+            : pick(['Fancy!', 'Ooh, how do I look?', 'So cozy!']),
+          1.9,
+        );
+      }
+    } else {
+      this.wardrobe.setOutfit('none', animate, () => {
+        this.applyOutfitFurMasks('none');
+      });
+      this.softBody.addSquashVelocity(animate ? 2.4 : 1.4);
+      if (animate) this.sound.playUiTick();
+      if (isAuto && Math.random() < 0.55) {
+        this.say(pick(['Back to comfy fluff!', 'All cozy again!']), 1.7);
+      }
     }
+    if (this.hostBubble && window.parent !== window) {
+      window.parent.postMessage({ mossyEvent: 'autoOutfit', outfit: id, auto: isAuto }, '*');
+    }
+  }
+
+  public setOutfit(id: OutfitId): void {
+    saveOutfit(id);
+    this.autoOutfitActive = false;
+    this.autoOutfitRevertAt = 0;
+    if (id !== 'none') {
+      this.userOutfitLocked = true;
+    } else {
+      this.userOutfitLocked = false;
+      this.nextAutoOutfitAt = this.simTime + rand(8.0, 13.5);
+    }
+    this.applyVisualOutfit(id, true, false);
+  }
+
+  private tryAutoOutfit(forceNow = false): boolean {
+    if (this.userOutfitLocked || this.autoOutfitActive) return false;
+    if (this.roamPeek !== 'none' || this.customColorActive) return false;
+    if (!forceNow && this.act === 'sleep') return false;
+    const pool: OutfitId[] = [
+      'santahat',
+      'beanie',
+      'scarf',
+      'hoodie',
+      'tshirt',
+      'partyhat',
+      'glasses',
+      'sneakers',
+      'winter',
+    ].filter((x) => x !== this.lastAutoOutfitId) as OutfitId[];
+    const chosen = pick(pool);
+    this.lastAutoOutfitId = chosen;
+    this.autoOutfitActive = true;
+    this.autoOutfitRevertAt = this.simTime + rand(5.2, 7.6);
+    this.applyVisualOutfit(chosen, true, true);
+    return true;
   }
 
   private need(k: keyof NeedsState, delta: number): void {
@@ -2414,6 +2481,7 @@ export class MossyEngine {
         | 'roamFall'
         | 'setCustomColor'
         | 'setZoom'
+        | 'autoOutfit'
         | 'envLight'
         | 'hide'
         | 'reveal';
@@ -2497,6 +2565,10 @@ export class MossyEngine {
     if (cmd === 'setZoom') {
       const z = Number(data.arg);
       if (Number.isFinite(z)) this.cameraRig.setInitialZoom(z);
+      return;
+    }
+    if (cmd === 'autoOutfit') {
+      this.tryAutoOutfit(true);
       return;
     }
     if (cmd === 'setCustomColor') {
@@ -2699,6 +2771,31 @@ export class MossyEngine {
       if (this.simTime - this.press.startTime > 6.5 && !sleeping) {
         this.api.sleep();
       }
+    }
+
+    // Auto temporary outfit lifecycle: reverts back to Natural ('none') after a few seconds
+    if (this.autoOutfitActive && this.simTime >= this.autoOutfitRevertAt) {
+      this.autoOutfitActive = false;
+      this.autoOutfitRevertAt = 0;
+      this.nextAutoOutfitAt = this.simTime + rand(11.0, 18.0);
+      if (!this.userOutfitLocked) {
+        this.applyVisualOutfit('none', true, true);
+      }
+    }
+
+    // Autonomous dress-up during normal movement when the user hasn't locked an outfit
+    if (
+      this.settings.autoBehavior &&
+      !this.userOutfitLocked &&
+      !this.autoOutfitActive &&
+      !this.press &&
+      this.simTime > this.userPlayUntil &&
+      this.simTime >= this.nextAutoOutfitAt &&
+      this.act !== 'sleep' &&
+      this.roamPeek === 'none'
+    ) {
+      this.nextAutoOutfitAt = this.simTime + rand(13.0, 21.0);
+      this.tryAutoOutfit(false);
     }
 
     // Action completion
