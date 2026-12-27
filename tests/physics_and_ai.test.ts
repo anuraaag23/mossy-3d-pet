@@ -11,6 +11,7 @@ import { CryParticleSystem } from '../src/scene/CryParticleSystem';
 import { BubbleParticleSystem } from '../src/scene/BubbleParticleSystem';
 import { ConfettiParticleSystem } from '../src/scene/ConfettiParticleSystem';
 import { parseEmbedConfig } from '../src/core/embedConfig';
+import { CameraRig } from '../src/scene/CameraRig';
 import { PersonalityAI, computeMoodLabel } from '../src/animation/PersonalityAI';
 import { AnimationStateMachine } from '../src/animation/AnimationStateMachine';
 import { applyOfflineDecay, defaultNeeds } from '../src/core/storage';
@@ -537,5 +538,33 @@ describe('PersonalityAI & storage', () => {
     expect(res.needs.energy).toBeGreaterThan(start.energy);
     expect(res.needs.fun).toBeLessThan(start.fun);
     expect(res.needs.love).toBeLessThan(start.love);
+  });
+});
+
+describe('CameraRig auto-return to front', () => {
+  it('waits 3.8s after user orbits, pauses while holding, then returns smoothly via shortest arc', () => {
+    const cam = new THREE.PerspectiveCamera(28, 1.5, 0.1, 80);
+    const rig = new CameraRig();
+    // Orbit past 2 full turns + slight angle offset
+    rig.orbit(1150, 40);
+    for (let i = 0; i < 60; i++) rig.update(1 / 60, cam, false, true);
+    expect(rig.resetTimerRemaining).toBeCloseTo(3.8, 2);
+    expect(Math.abs(rig.yaw)).toBeGreaterThan(2.0);
+
+    // After 2.5s idle, camera must still hold the user's chosen angle
+    for (let i = 0; i < 150; i++) rig.update(1 / 60, cam, false, false);
+    expect(rig.isReturningToFront).toBe(false);
+    expect(Math.abs(rig.yaw)).toBeGreaterThan(2.0);
+
+    // After another 1.5s (4.0s total idle), auto-return kicks in and settles at front (0, 0.08)
+    for (let i = 0; i < 240; i++) rig.update(1 / 60, cam, false, false);
+    expect(Math.abs(rig.yaw)).toBeLessThan(0.02);
+    expect(Math.abs(rig.pitch - 0.08)).toBeLessThan(0.02);
+    expect(rig.isReturningToFront).toBe(false);
+
+    // Continuous 360° spin must never trigger auto-reset
+    rig.spin = true;
+    for (let i = 0; i < 300; i++) rig.update(1 / 60, cam, false, false);
+    expect(rig.isReturningToFront).toBe(false);
   });
 });

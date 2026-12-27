@@ -119,6 +119,7 @@
   let perchRatioX = 0.5;
   let mode = 'idle'; // 'idle' | 'walk' | 'jump' | 'drag' | 'fall' | 'hide' | 'hang' | 'climb'
   let hideState = null; // { el, side: 'top' | 'left' | 'right', ratio }
+  let hideSeq = 0;
   let bubbleOffsetX = 0;
   let bubbleOffsetY = 0;
   let bubbleTiltDeg = 0;
@@ -585,17 +586,9 @@
     }
   };
 
-  /** Hide behind a card showing upper head, wide peeking eye & edge-gripping hand! */
-  const hideBehind = (target, side, ratio = 0.48, withCamo = true, forceSide = false) => {
+  /** Start the clipped hide-behind-edge pose once Mossy has physically reached the hiding area. */
+  const startHideClipPose = (el, chosenSide, ratio, withCamo, sideExplicit) => {
     if (destroyed || mode === 'drag') return;
-    const el =
-      (typeof target === 'string' ? document.querySelector(target) : target) ||
-      currentPerch ||
-      getVisiblePerches().find((e) => e.matches('.card, .photo-card, img, .carousel, .slide.active')) ||
-      getVisiblePerches()[0];
-    if (!el) return;
-
-    const chosenSide = forceSide && (side === 'left' || side === 'right' || side === 'top') ? side : choosePeekSide(el, side);
     stopMotion();
     clearTimeout(camoTimer);
     currentPerch = el;
@@ -618,7 +611,7 @@
     send('say', '');
     applyHideTransformAndClip(el, chosenSide, ratio, 0.15);
     const r = el.getBoundingClientRect();
-    if (Math.random() < 0.72 || side !== undefined) {
+    if (Math.random() < 0.72 || sideExplicit) {
       const label = chosenSide === 'top' ? 'Shh... hiding!' : 'Peekaboo!';
       const ax = chosenSide === 'top' ? r.left + r.width * ratio : chosenSide === 'left' ? r.left - 34 : r.right + 34;
       const ay =
@@ -646,8 +639,130 @@
     }, 5200 + Math.random() * 2500);
   };
 
+  /** Step physically down off the card corner onto the side hiding area before sneaking behind to peek! */
+  const stepDownToHide = (el, chosenSide, ratio, withCamo, sideExplicit, seq) => {
+    if (destroyed || seq !== hideSeq || mode === 'drag') return;
+    stopMotion();
+    const r = el.getBoundingClientRect();
+    const startX = curX;
+    const startY = curY;
+    const outOffset = Math.round(SIZE * 0.22);
+    const targetX =
+      chosenSide === 'left'
+        ? r.left - FRAME_W / 2 - outOffset
+        : r.right - FRAME_W / 2 + outOffset;
+    const targetY = clamp(
+      r.top + r.height * ratio - FRAME_H + FOOT_OFFSET + SIZE * 0.12,
+      r.top - FRAME_H * 0.34,
+      r.bottom - FRAME_H * 0.72,
+    );
+    const t0 = performance.now();
+    const DUR = 0.44;
+    mode = 'jump';
+    send('face', chosenSide === 'left' ? -1 : 1);
+    send('roamJump', { phase: 'rise', duration: 0.16, flip: false });
+    let fell = false;
+
+    const step = (now) => {
+      if (destroyed || seq !== hideSeq || mode !== 'jump') return;
+      const t = Math.min(1, (now - t0) / 1000 / DUR);
+      if (!fell && t > 0.32) {
+        fell = true;
+        send('roamJump', { phase: 'fall', duration: 0.26, flip: false });
+      }
+      // Small hop up off the corner lip, then curved gravity step-down onto the hiding area beside the card
+      const easeX = 1 - Math.pow(1 - t, 2.0);
+      const hopArc = -Math.sin(t * Math.PI) * 16;
+      const yCurve = t * t;
+      const liveX = startX + (targetX - startX) * easeX;
+      const liveY = startY + (targetY - startY) * yCurve + hopArc;
+      applyPos(liveX, liveY, true);
+      if (t < 1) {
+        animRaf = requestAnimationFrame(step);
+      } else {
+        send('roamJump', { phase: 'land', duration: 0.16, flip: false });
+        send('face', 0);
+        mode = 'idle';
+        animTimer = window.setTimeout(() => {
+          if (destroyed || seq !== hideSeq || mode !== 'idle') return;
+          startHideClipPose(el, chosenSide, ratio, withCamo, sideExplicit);
+        }, 140);
+      }
+    };
+    animRaf = requestAnimationFrame(step);
+  };
+
+  /**
+   * Hide behind a card showing upper head, wide peeking eye & edge-gripping hand!
+   * Unless `immediate = true` (explicit mouse drag-release), Mossy physically:
+   *   1. Lands on top of the card if not already there
+   *   2. Walks along the card top straight to the corner edge
+   *   3. Steps down off the corner onto the side hiding area
+   *   4. Tucks behind the card border and peeks out!
+   */
+  const hideBehind = (target, side, ratio = 0.48, withCamo = true, forceSide = false, immediate = false) => {
+    if (destroyed || mode === 'drag') return;
+    const el =
+      (typeof target === 'string' ? document.querySelector(target) : target) ||
+      currentPerch ||
+      getVisiblePerches().find((e) => e.matches('.card, .photo-card, img, .carousel, .slide.active')) ||
+      getVisiblePerches()[0];
+    if (!el) return;
+
+    const chosenSide = forceSide && (side === 'left' || side === 'right' || side === 'top') ? side : choosePeekSide(el, side);
+    const seq = ++hideSeq;
+
+    if (immediate || reducedMotion) {
+      startHideClipPose(el, chosenSide, ratio, withCamo, side !== undefined);
+      return;
+    }
+
+    const r = el.getBoundingClientRect();
+    const myFeetY = curY + FRAME_H - FOOT_OFFSET;
+    const myCx = curX + FRAME_W / 2;
+    const onThisCard =
+      currentPerch === el &&
+      Math.abs(myFeetY - r.top) < 28 &&
+      myCx >= r.left - 18 &&
+      myCx <= r.right + 18 &&
+      mode !== 'hide';
+
+    const walkThenPeek = () => {
+      if (destroyed || seq !== hideSeq || mode === 'drag') return;
+      if (chosenSide === 'top') {
+        walkAlongSurface(el, clamp(ratio, 0.14, 0.86), WALK_EDGE_SPEED, () => {
+          if (destroyed || seq !== hideSeq || mode === 'drag') return;
+          startHideClipPose(el, 'top', ratio, withCamo, side !== undefined);
+        });
+      } else {
+        const cornerRatio = chosenSide === 'left' ? 0.08 : 0.92;
+        walkAlongSurface(el, cornerRatio, WALK_EDGE_SPEED, () => {
+          if (destroyed || seq !== hideSeq || mode === 'drag') return;
+          stepDownToHide(el, chosenSide, ratio, withCamo, side !== undefined, seq);
+        });
+      }
+    };
+
+    if (mode === 'hide' && hideState && hideState.el === el && hideState.side === chosenSide) {
+      startHideClipPose(el, chosenSide, ratio, withCamo, side !== undefined);
+      return;
+    }
+
+    if (onThisCard) {
+      walkThenPeek();
+    } else {
+      // First hop cleanly onto the card itself (never teleport straight into a corner peek!)
+      const entryRatio = chosenSide === 'left' ? 0.28 : chosenSide === 'right' ? 0.72 : clamp(ratio, 0.2, 0.8);
+      launchJumpTo(el, entryRatio, undefined, '', () => {
+        if (destroyed || seq !== hideSeq || mode === 'drag') return;
+        walkThenPeek();
+      });
+    }
+  };
+
   const popOutFromHide = (line = '') => {
     if (mode !== 'hide' && !hideState) return;
+    hideSeq++;
     stopMotion();
     const el = hideState?.el || currentPerch;
     const side = hideState?.side || 'top';
@@ -672,6 +787,7 @@
   // Touched while peeking: get startled with fear expression and DROP onto the next bottom card or ground!
   const dropFromPeek = () => {
     if (mode !== 'hide' && !hideState) return;
+    hideSeq++;
     stopMotion();
     const el = hideState?.el || currentPerch;
     const side = hideState?.side || 'top';
@@ -1255,7 +1371,7 @@
     const dropCy = curY + FRAME_H - FOOT_OFFSET - SIZE * 0.28;
     const edgeSnap = findNearbyCardSide(dropCx, dropCy);
     if (edgeSnap && !tinyClick) {
-      hideBehind(edgeSnap.el, edgeSnap.side, edgeSnap.ratio, chameleonEnabled, true);
+      hideBehind(edgeSnap.el, edgeSnap.side, edgeSnap.ratio, chameleonEnabled, true, true);
     } else if (tinyClick || stale) {
       startGravityDrop(0, 0);
     } else {
@@ -1277,6 +1393,7 @@
       escapeWhenTroubled(msg.reason);
     } else if (msg.mossyEvent === 'dragStart') {
       extendUserPlay(10000);
+      hideSeq++;
       stopMotion();
       if (hideState) clearHideClip();
       if (camouflaged) reveal();
@@ -1640,6 +1757,7 @@
     },
     pause: () => {
       paused = true;
+      hideSeq++;
       clearTimeout(autoTimer);
       stopMotion();
       send('sit');
@@ -1651,6 +1769,7 @@
     },
     destroy: () => {
       destroyed = true;
+      hideSeq++;
       clearTimeout(autoTimer);
       clearTimeout(camoTimer);
       clearTimeout(peekBubbleTimer);

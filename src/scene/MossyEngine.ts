@@ -3744,7 +3744,7 @@ export class MossyEngine {
     this.studio.contactShadow.scale.setScalar(clamp(1 - this.pos.y * 0.22, 0.35, 1.0));
 
     // Update camera, run adaptive planar reflection pass (hiding floor shadow overlays), and render main pass
-    this.cameraRig.update(dt, this.studio.camera, this.settings.reducedMotion);
+    this.cameraRig.update(dt, this.studio.camera, this.settings.reducedMotion, this.press?.mode === 'orbit');
     if (!this.isWidget) {
       const hiddenFloorOverlays: THREE.Object3D[] = [
         this.studio.floorShadowPlane,
