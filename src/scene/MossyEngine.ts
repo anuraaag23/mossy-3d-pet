@@ -1350,24 +1350,25 @@ export class MossyEngine {
     this.sound.playUiTick();
   }
 
-  /** Smoothly morphs Mossy's fur, face clay, lips, hands, feet & undercoat to match ANY sampled hex color. */
+  /** Smoothly morphs Mossy's fur, face clay, lips, hands, feet & undercoat to match the EXACT sampled surface color. */
   public setCustomColor(hex: string): void {
     const baseCol = new THREE.Color(hex);
     const hsl = { h: 0, s: 0, l: 0 };
     baseCol.getHSL(hsl);
-    // Keep camouflage vivid & cute (never pitch-black void or blown-out white clipping)
-    const lClamped = clamp(hsl.l, 0.14, 0.82);
-    const sClamped = clamp(hsl.s, 0.08, 0.88);
-    this.tgtBase.setHSL(hsl.h, sClamped, lClamped);
-    this.tgtDeep.setHSL(hsl.h, clamp(sClamped * 1.05, 0.1, 0.92), clamp(lClamped * 0.56, 0.08, 0.55));
-    this.tgtMid.setHSL(hsl.h, clamp(sClamped * 0.96, 0.08, 0.86), clamp(lClamped * 0.88, 0.12, 0.78));
-    this.tgtCream.setHSL(hsl.h, clamp(sClamped * 0.55, 0.04, 0.55), clamp(lClamped + 0.20, 0.36, 0.93));
-    this.tgtBelly.setHSL(hsl.h, clamp(sClamped * 0.65, 0.05, 0.65), clamp(lClamped + 0.14, 0.28, 0.88));
-    this.tgtSkin.setHSL(hsl.h, clamp(sClamped * 0.52, 0.06, 0.58), clamp(lClamped + 0.16, 0.30, 0.86));
-    this.tgtPaw.setHSL(hsl.h, clamp(sClamped * 0.60, 0.06, 0.65), clamp(lClamped + 0.12, 0.26, 0.82));
-    this.tgtUnder.setHSL(hsl.h, clamp(sClamped * 0.95, 0.08, 0.90), clamp(lClamped * 0.42, 0.06, 0.42));
+    // Preserve exact sampled hue & true neutrals (zero fake tint on white/gray/warm-cream cards)
+    const lExact = clamp(hsl.l, 0.08, 0.94);
+    const sExact = clamp(hsl.s, 0.0, 0.96);
+    this.tgtBase.setHSL(hsl.h, sExact, lExact);
+    this.tgtDeep.setHSL(hsl.h, clamp(sExact * 1.02, 0.0, 0.96), clamp(lExact * 0.80, 0.06, 0.86));
+    this.tgtMid.setHSL(hsl.h, sExact, clamp(lExact * 0.94, 0.07, 0.92));
+    this.tgtCream.setHSL(hsl.h, clamp(sExact * 0.72, 0.0, 0.85), clamp(lExact + 0.08, 0.16, 0.97));
+    this.tgtBelly.setHSL(hsl.h, clamp(sExact * 0.85, 0.0, 0.90), clamp(lExact + 0.04, 0.12, 0.95));
+    this.tgtSkin.setHSL(hsl.h, clamp(sExact * 0.82, 0.0, 0.90), clamp(lExact + 0.05, 0.12, 0.95));
+    this.tgtPaw.setHSL(hsl.h, clamp(sExact * 0.85, 0.0, 0.92), clamp(lExact + 0.03, 0.10, 0.94));
+    this.tgtUnder.setHSL(hsl.h, clamp(sExact * 1.02, 0.0, 0.96), clamp(lExact * 0.68, 0.05, 0.78));
     this.customColorActive = true;
     this.colorMorphActive = true;
+    this.hudTimer = 0;
     this.softBody.addSquashVelocity(1.5);
   }
 

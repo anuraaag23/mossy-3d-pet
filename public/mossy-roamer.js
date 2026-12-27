@@ -307,17 +307,83 @@
   };
 
   const sampleCanvas = document.createElement('canvas');
-  sampleCanvas.width = 4;
-  sampleCanvas.height = 4;
+  sampleCanvas.width = 16;
+  sampleCanvas.height = 16;
   const sampleCtx = sampleCanvas.getContext('2d', { willReadFrequently: true });
 
-  const sampleElementColor = (el, ratioX = 0.5) => {
+  // Parse linear-gradient stops + angle and interpolate the EXACT RGB color at screen coordinate (px, py)
+  const sampleGradientColor = (bgImage, el, ratioX, px, py) => {
+    const rawStops = [];
+    const re = /(rgba?\([^)]+\)|#[0-9a-f]{3,6})(?:\s+([\d.]+)%)?/gi;
+    let m;
+    while ((m = re.exec(bgImage)) !== null) {
+      const c = parseRgbString(m[1]);
+      if (c) rawStops.push({ c, pos: m[2] !== undefined ? Number(m[2]) / 100 : null });
+    }
+    if (rawStops.length === 0) return null;
+    if (rawStops.length === 1) {
+      const c = rawStops[0].c;
+      const lum = (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b) / 255;
+      return { r: c.r, g: c.g, b: c.b, lum, hex: toHex(c.r, c.g, c.b) };
+    }
+    // Fill missing stop positions evenly
+    if (rawStops[0].pos === null) rawStops[0].pos = 0;
+    if (rawStops[rawStops.length - 1].pos === null) rawStops[rawStops.length - 1].pos = 1;
+    let lastDefined = 0;
+    for (let i = 1; i < rawStops.length; i++) {
+      if (rawStops[i].pos !== null) {
+        const span = i - lastDefined;
+        for (let k = lastDefined + 1; k < i; k++) {
+          rawStops[k].pos = rawStops[lastDefined].pos + ((rawStops[i].pos - rawStops[lastDefined].pos) * (k - lastDefined)) / span;
+        }
+        lastDefined = i;
+      }
+    }
+    // Compute exact normalized t along the CSS linear-gradient angle
+    let t = clamp(ratioX, 0, 1);
+    if (el instanceof Element) {
+      const r = el.getBoundingClientRect();
+      const useW = Math.max(1, el === document.body || el === document.documentElement ? window.innerWidth : r.width);
+      const useH = Math.max(1, el === document.body || el === document.documentElement ? window.innerHeight : r.height);
+      const originX = el === document.body || el === document.documentElement ? 0 : r.left;
+      const originY = el === document.body || el === document.documentElement ? 0 : r.top;
+      const u = clamp(px !== undefined ? (px - originX) / useW : ratioX, 0, 1);
+      const v = clamp(py !== undefined ? (py - originY) / useH : 0.5, 0, 1);
+      const angMatch = bgImage.match(/linear-gradient\(\s*([-\d.]+)deg/i);
+      const deg = angMatch ? Number(angMatch[1]) : 180;
+      const rad = ((deg - 90) * Math.PI) / 180;
+      const dx = Math.cos(rad);
+      const dy = Math.sin(rad);
+      const proj = (u - 0.5) * dx + (v - 0.5) * dy;
+      const halfLen = 0.5 * (Math.abs(dx) + Math.abs(dy)) || 0.5;
+      t = clamp(0.5 + proj / (2 * halfLen), 0, 1);
+    }
+    let a = rawStops[0];
+    let b = rawStops[rawStops.length - 1];
+    for (let i = 0; i < rawStops.length - 1; i++) {
+      if (t >= rawStops[i].pos && t <= rawStops[i + 1].pos) {
+        a = rawStops[i];
+        b = rawStops[i + 1];
+        break;
+      }
+    }
+    const f = b.pos > a.pos ? clamp((t - a.pos) / (b.pos - a.pos), 0, 1) : 0;
+    const red = Math.round(a.c.r + (b.c.r - a.c.r) * f);
+    const grn = Math.round(a.c.g + (b.c.g - a.c.g) * f);
+    const blu = Math.round(a.c.b + (b.c.b - a.c.b) * f);
+    const lum = (0.2126 * red + 0.7152 * grn + 0.0722 * blu) / 255;
+    return { r: red, g: grn, b: blu, lum, hex: toHex(red, grn, blu) };
+  };
+
+  const sampleElementColor = (el, ratioX = 0.5, px, py) => {
     if (el instanceof HTMLImageElement && el.complete && sampleCtx) {
       try {
-        sampleCtx.clearRect(0, 0, 4, 4);
-        sampleCtx.drawImage(el, 0, 0, 4, 4);
-        const col = Math.min(3, Math.max(0, Math.floor(ratioX * 4)));
-        const d = sampleCtx.getImageData(col, 1, 1, 1).data;
+        sampleCtx.clearRect(0, 0, 16, 16);
+        sampleCtx.drawImage(el, 0, 0, 16, 16);
+        const r = el.getBoundingClientRect();
+        const u = clamp(px !== undefined && r.width > 1 ? (px - r.left) / r.width : ratioX, 0, 0.99);
+        const v = clamp(py !== undefined && r.height > 1 ? (py - r.top) / r.height : 0.32, 0, 0.99);
+        const d = sampleCtx.getImageData(Math.floor(u * 16), Math.floor(v * 16), 1, 1).data;
         if (d[3] > 180) {
           const lum = (0.2126 * d[0] + 0.7152 * d[1] + 0.0722 * d[2]) / 255;
           return { r: d[0], g: d[1], b: d[2], lum, hex: toHex(d[0], d[1], d[2]) };
@@ -330,15 +396,8 @@
     while (node && node instanceof Element) {
       const cs = getComputedStyle(node);
       if (cs.backgroundImage && cs.backgroundImage.includes('gradient')) {
-        const matches = cs.backgroundImage.match(/#[0-9a-f]{3,6}|rgba?\([^)]+\)/gi);
-        if (matches && matches.length > 0) {
-          const idx = clamp(Math.round(ratioX * (matches.length - 1)), 0, matches.length - 1);
-          const c = parseRgbString(matches[idx]);
-          if (c) {
-            const lum = (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b) / 255;
-            return { r: c.r, g: c.g, b: c.b, lum, hex: toHex(c.r, c.g, c.b) };
-          }
-        }
+        const gSample = sampleGradientColor(cs.backgroundImage, node, ratioX, px, py);
+        if (gSample) return gSample;
       }
       const bg = parseRgbString(cs.backgroundColor);
       if (bg && bg.a >= 0.45) {
@@ -347,10 +406,10 @@
       }
       node = node.parentElement;
     }
-    return { r: 232, g: 238, b: 234, lum: 0.91, hex: '#e8eeea' };
+    return { r: 238, g: 242, b: 240, lum: 0.94, hex: '#eef2f0' };
   };
 
-  // Sample the real visible surface directly behind Mossy (for accurate chameleon blending!)
+  // Sample the real visible surface directly behind Mossy at its exact (cx, cy) coordinate!
   const sampleBehindCenter = (fallbackEl, ratioX = perchRatioX) => {
     const cx = clamp(curX + FRAME_W / 2, 1, window.innerWidth - 1);
     const cy = clamp(curY + FRAME_H - FOOT_OFFSET - SIZE * 0.24, 1, window.innerHeight - 1);
@@ -358,20 +417,20 @@
     for (const el of stack) {
       if (el === iframe || el === peekBubble) continue;
       if (el === document.documentElement) continue;
-      return sampleElementColor(el, ratioX);
+      return sampleElementColor(el, ratioX, cx, cy);
     }
-    return sampleElementColor(fallbackEl || document.body, ratioX);
+    return sampleElementColor(fallbackEl || document.body, ratioX, cx, cy);
   };
 
+  // Preserve the EXACT sampled surface color (only guard extreme pitch-black or 100% pure clipping white)
   const toCamoHex = (sample) => {
-    const sat = Math.max(sample.r, sample.g, sample.b) - Math.min(sample.r, sample.g, sample.b);
-    if (sat < 16 && sample.lum > 0.86) return '#e4ebe7';
-    if (sat < 16 && sample.lum < 0.20) return '#273244';
+    if (sample.lum < 0.06) return '#181a1f';
+    if (sample.lum > 0.96) return '#f2f3f5';
     return sample.hex;
   };
 
-  const syncEnvironmentLight = (el, ratioX = perchRatioX) => {
-    const sample = sampleElementColor(el || document.body, ratioX);
+  const syncEnvironmentLight = (el, ratioX = perchRatioX, px, py) => {
+    const sample = sampleElementColor(el || document.body, ratioX, px, py);
     send('envLight', { r: sample.r / 255, g: sample.g / 255, b: sample.b / 255, lum: sample.lum });
     return sample;
   };
@@ -541,15 +600,23 @@
   };
 
   // Detect whether the top edge of a card has enough vertical clearance to hide/peek cleanly without clipping UI or viewport top
+  // Exact projected 3D character height in CSS pixels inside the transparent frame (matches StudioScene fov=28°, baseDist=9.5)
+  const getBodyPx = () => {
+    const effZ = Number(EFFECTIVE_ZOOM) || 2.8125;
+    const visibleH = 2 * 9.5 * effZ * Math.tan((14 * Math.PI) / 180);
+    return (2.58 / visibleH) * FRAME_H;
+  };
+
   const hasTopClearance = (el, ratio = 0.5) => {
     const target = resolveHideHost(el);
     if (!(target instanceof Element)) return false;
     const r = target.getBoundingClientRect();
-    const needTop = Math.round(SIZE * (0.62 + getHatLift())) + 16;
+    const bodyPx = getBodyPx();
+    const needTop = Math.round(bodyPx * 0.68 + SIZE * getHatLift()) + 14;
     if (r.width < Math.max(90, Math.round(SIZE * 0.65))) return false;
     if (r.top < needTop) return false;
     const testX = clamp(r.left + r.width * ratio, 1, window.innerWidth - 1);
-    const testY = clamp(r.top - Math.round(SIZE * 0.38), 1, window.innerHeight - 1);
+    const testY = clamp(r.top - Math.round(bodyPx * 0.36), 1, window.innerHeight - 1);
     const blockers = document.elementsFromPoint(testX, testY);
     for (const b of blockers) {
       if (b === iframe || b === peekBubble || b === target || b === document.body || b === document.documentElement) continue;
@@ -588,8 +655,11 @@
     const r = el.getBoundingClientRect();
     const ease = 1 - Math.pow(1 - slideT, 3);
     if (side === 'top') {
+      // Exact perspective-scaled top hide (~48% of true projected body height):
+      // hides feet, legs & lower belly behind the card border while eyes, brows, hair tuft & nose peek cleanly over the edge!
+      const bodyPx = getBodyPx();
       const standY = r.top - FRAME_H + FOOT_OFFSET;
-      const hiddenDepth = Math.round(SIZE * 0.17);
+      const hiddenDepth = Math.round(bodyPx * 0.48);
       const y = standY + hiddenDepth * ease;
       const x = clamp(r.left + r.width * ratio - FRAME_W / 2, r.left + 12 - FRAME_W / 2, r.right - 12 - FRAME_W / 2);
       applyPos(x, y, true);
@@ -598,7 +668,7 @@
       if (bubbleAnchorOverride) {
         bubbleAnchorOverride = {
           x: clamp(x + FRAME_W / 2, 64, window.innerWidth - 64),
-          y: Math.max(36, r.top - Math.round(SIZE * (0.64 + getHatLift()))),
+          y: Math.max(36, r.top - Math.round(bodyPx * 0.64 + SIZE * getHatLift())),
         };
         if (peekBubble.style.opacity === '1') syncBubblePos();
       }
@@ -643,8 +713,12 @@
     send('face', 0);
     send('roamPeek', chosenSide);
     if (withCamo && chameleonEnabled) {
+      const hr = el.getBoundingClientRect();
+      const sampleEl = el.querySelector('img') || el;
       const sampleRatio = chosenSide === 'left' ? 0.08 : chosenSide === 'right' ? 0.92 : ratio;
-      const sample = syncEnvironmentLight(el, sampleRatio);
+      const samplePx = hr.left + hr.width * sampleRatio;
+      const samplePy = chosenSide === 'top' ? hr.top + Math.min(28, hr.height * 0.18) : hr.top + hr.height * ratio;
+      const sample = syncEnvironmentLight(sampleEl, sampleRatio, samplePx, samplePy);
       const hex = toCamoHex(sample);
       camouflaged = true;
       lastChameleonAt = performance.now();
@@ -661,7 +735,7 @@
       const ax = chosenSide === 'top' ? r.left + r.width * ratio : chosenSide === 'left' ? r.left - 34 : r.right + 34;
       const ay =
         chosenSide === 'top'
-          ? r.top - Math.round(SIZE * (0.64 + getHatLift()))
+          ? r.top - Math.round(getBodyPx() * 0.64 + SIZE * getHatLift())
           : r.top + r.height * ratio - Math.round(SIZE * (0.48 + getHatLift() * 0.5));
       showPeekBubble(label, ax, ay, 2100, chosenSide === 'left' ? -9 : chosenSide === 'right' ? 9 : 0);
     }
@@ -1809,6 +1883,31 @@
     return false;
   };
 
+  // Pick the best visible card edge that genuinely has open vertical room above it for a shy top hide!
+  const hideTopBest = (withCamo = chameleonEnabled) => {
+    if (destroyed || mode === 'drag') return false;
+    const seen = new Set();
+    const raw = Array.from(document.querySelectorAll('.photo-card, .card, h1, .carousel, [data-mossy-perch]'));
+    const myCx = curX + FRAME_W / 2;
+    const myCy = curY + FRAME_H - FOOT_OFFSET;
+    let best = null;
+    for (const rEl of raw) {
+      const el = resolveHideHost(rEl);
+      if (seen.has(el) || el === iframe || el.hasAttribute('data-mossy-skip')) continue;
+      seen.add(el);
+      const r = el.getBoundingClientRect();
+      if (r.bottom < 80 || r.top > window.innerHeight - 60) continue;
+      if (!hasTopClearance(el, 0.5)) continue;
+      const dist = Math.hypot(r.left + r.width * 0.5 - myCx, r.top - myCy);
+      if (!best || dist < best.dist) best = { el, dist };
+    }
+    if (best) {
+      return hideBehind(best.el, 'top', 0.5, withCamo, true, false);
+    }
+    send('say', 'No room on top!', 1.5);
+    return false;
+  };
+
   window.MossyRoamer = {
     goTo,
     walkTo: (target, ratioX = 0.5) => {
@@ -1817,6 +1916,7 @@
     },
     hideBehind,
     peekBest,
+    hideTopBest,
     climbText: grabAndClimb,
     popOut: popOutFromHide,
     hopRandom: () => {
@@ -1891,10 +1991,14 @@
     },
     syncBg: () => {
       const sample = hideState
-        ? syncEnvironmentLight(
-            hideState.el,
-            hideState.side === 'left' ? 0.08 : hideState.side === 'right' ? 0.92 : hideState.ratio,
-          )
+        ? (() => {
+            const hr = hideState.el.getBoundingClientRect();
+            const sampleEl = hideState.el.querySelector('img') || hideState.el;
+            const sr = hideState.side === 'left' ? 0.08 : hideState.side === 'right' ? 0.92 : hideState.ratio;
+            const px = hr.left + hr.width * sr;
+            const py = hideState.side === 'top' ? hr.top + Math.min(28, hr.height * 0.18) : hr.top + hr.height * hideState.ratio;
+            return syncEnvironmentLight(sampleEl, sr, px, py);
+          })()
         : (() => {
             const s = sampleBehindCenter(currentPerch || document.body, perchRatioX);
             send('envLight', { r: s.r / 255, g: s.g / 255, b: s.b / 255, lum: s.lum });
