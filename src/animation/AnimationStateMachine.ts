@@ -653,58 +653,63 @@ export class AnimationStateMachine {
       target.handCurlR = 0.62;
     } else if (peek === 'left' || peek === 'right') {
       const s = peek === 'left' ? -1 : 1;
-      // Expressive tilted corner peek showing upper hair tuft, fur halo, curious wide eye & cheeky smirk!
-      target.crouch = 0.04;
-      target.headTiltZ = s * 0.42 + Math.sin(T * 1.65) * 0.05;
-      target.twistY = s * 0.22;
-      target.browLift = 0.30 + Math.sin(T * 2.3) * 0.04;
+      // Dramatic sideways corner peek: tilted head, orange tuft, fur halo, wide eye & gripping hand leaning OUT while legs tuck inward!
+      target.crouch = 0.02;
+      target.leanZ = s * 0.24;
+      target.headTiltZ = s * 0.56 + Math.sin(T * 1.65) * 0.05;
+      target.twistY = s * 0.16;
+      target.browLift = 0.34 + Math.sin(T * 2.3) * 0.04;
       target.browAngle = 0.06;
       target.pupilScale = 1.22;
       target.lidUpper = -0.08;
       target.lidLower = 0.06;
       target.mouthOpen = 0.16;
       target.mouthSmile = 0.94;
-      // Hand on the card's vertical side edge grips the corner while peeking out!
+      // Hand on the card's vertical side edge grips the corner clearly right beside Mossy's cheek/eye!
       if (peek === 'left') {
-        target.handTargetR = [0.80, 0.22 + Math.sin(T * 2.0) * 0.02, 0.94];
+        target.handTargetR = [0.78, 0.38 + Math.sin(T * 2.0) * 0.02, 0.96];
         target.handCurlR = 0.62;
-        target.handTargetL = [-1.02, -0.72, 0.44];
+        target.handTargetL = [-0.95, -0.58, 0.38];
       } else {
-        target.handTargetL = [-0.80, 0.22 + Math.sin(T * 2.0) * 0.02, 0.94];
+        target.handTargetL = [-0.78, 0.38 + Math.sin(T * 2.0) * 0.02, 0.96];
         target.handCurlL = 0.62;
-        target.handTargetR = [1.02, -0.72, 0.44];
+        target.handTargetR = [0.95, -0.58, 0.38];
       }
     }
 
-    // Grab, hang & hand-over-hand climb poses (for small text lines & tall card climbs!)
+    // Grab, hang & hand-over-hand climb poses (turned around facing the text/card during climb!)
     const grab = ctx.grabState ?? 'none';
     if (grab === 'hang') {
       const sway = Math.sin(T * 5.2);
       target.crouch = 0;
-      target.leanX = -0.08;
+      target.leanX = 0.12;
       target.leanZ = sway * 0.10;
-      target.headTiltZ = sway * 0.08;
-      target.headNod = -0.18;
-      target.handTargetL = [-0.66, 0.92, 0.56];
-      target.handTargetR = [0.66, 0.92, 0.56];
-      target.handCurlL = 0.85;
-      target.handCurlR = 0.85;
-      target.browLift = 0.20;
-      target.browAngle = -0.16;
+      target.headTiltZ = sway * 0.06;
+      target.headNod = -0.22;
+      target.handTargetL = [-0.62, 0.98, 0.62];
+      target.handTargetR = [0.62, 0.98, 0.62];
+      target.handCurlL = 0.88;
+      target.handCurlR = 0.88;
+      target.browLift = 0.22;
+      target.browAngle = -0.18;
       target.pupilScale = 1.12;
       target.mouthOpen = 0.36;
-      target.mouthRound = 0.35;
+      target.mouthRound = 0.32;
       target.mouthSmile = 0.55;
     } else if (grab === 'climb') {
-      const alt = Math.sin(T * 9.5);
-      target.crouch = 0.04;
-      target.leanX = 0.16;
-      target.leanZ = alt * 0.09;
-      target.headNod = -0.16;
-      target.handTargetL = [-0.72, 0.62 + Math.max(0, alt) * 0.36, 0.72];
-      target.handTargetR = [0.72, 0.62 + Math.max(0, -alt) * 0.36, 0.72];
-      target.handCurlL = 0.80;
-      target.handCurlR = 0.80;
+      const alt = Math.sin(T * 9.8);
+      target.crouch = 0.03;
+      target.leanX = 0.22;
+      target.leanZ = alt * 0.11;
+      target.twistY = alt * 0.14;
+      target.headNod = -0.20;
+      // Alternating overhead pulls (when turned away, hands reach UP into the text ledge ahead!)
+      target.handTargetL = [-0.66, 0.64 + Math.max(0, alt) * 0.42, 0.80];
+      target.handTargetR = [0.66, 0.64 + Math.max(0, -alt) * 0.42, 0.80];
+      target.handCurlL = 0.82;
+      target.handCurlR = 0.82;
+      target.footLiftL = Math.max(0, -alt) * 0.28;
+      target.footLiftR = Math.max(0, alt) * 0.28;
       target.browLift = 0.06;
       target.browAngle = -0.24;
       target.pupilScale = 1.05;

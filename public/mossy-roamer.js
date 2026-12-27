@@ -76,6 +76,10 @@
     'transition:opacity 240ms ease',
     'transform:translate3d(24px, 24px, 0)',
   ].join(';');
+  iframe.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+  });
   document.body.appendChild(iframe);
 
   const send = (petCmd, arg) => {
@@ -99,6 +103,7 @@
   let camoTimer = 0;
   let lastChameleonAt = 0;
   let animRaf = 0;
+  let animTimer = 0;
   let autoTimer = 0;
   let lastActionIdx = -1;
   let dragStartSX = 0;
@@ -415,26 +420,28 @@
         peekBubble.style.top = `${Math.max(28, r.top - BOX_H * 0.56)}px`;
       }
     } else if (side === 'left') {
-      // Slide RIGHT slightly from outside the card so right eye, half-face & gripping hand peek clearly!
-      const slideIn = Math.round(SIZE * 0.12 * ease);
-      const x = r.left - SIZE * 0.68 + slideIn;
-      const y = clamp(r.top + r.height * ratio - BOX_H * 0.56, r.top - 24, r.bottom - BOX_H + 22);
+      // Slide RIGHT just enough for tilted upper head, eye, tuft & gripping hand — crop bottom so ZERO legs ever show!
+      const slideIn = Math.round(SIZE * 0.15 * ease);
+      const x = r.left - SIZE * 0.66 + slideIn;
+      const y = clamp(r.top + r.height * ratio - BOX_H * 0.44, r.top - 10, r.bottom - BOX_H * 0.62);
       applyPos(x, y, true);
       const clipRight = Math.max(0, Math.round(x + SIZE - r.left));
-      iframe.style.clipPath = clipRight > 0 ? `inset(0px ${clipRight}px 0px 0px)` : 'none';
+      const clipBottom = Math.round(BOX_H * 0.36);
+      iframe.style.clipPath = `inset(0px ${clipRight}px ${clipBottom}px 0px)`;
       if (peekBubble.style.opacity === '1') {
         peekBubble.style.left = `${clamp(r.left - 34, 56, window.innerWidth - 56)}px`;
         peekBubble.style.top = `${Math.max(28, y + 26)}px`;
         peekBubble.style.transform = 'translate(-50%, -100%) rotate(-9deg)';
       }
     } else {
-      // Slide LEFT slightly from outside the card so left eye, half-face & gripping hand peek clearly!
-      const slideIn = Math.round(SIZE * 0.12 * ease);
-      const x = r.right - SIZE * 0.32 - slideIn;
-      const y = clamp(r.top + r.height * ratio - BOX_H * 0.56, r.top - 24, r.bottom - BOX_H + 22);
+      // Slide LEFT just enough for tilted upper head, eye, tuft & gripping hand — crop bottom so ZERO legs ever show!
+      const slideIn = Math.round(SIZE * 0.15 * ease);
+      const x = r.right - SIZE * 0.34 - slideIn;
+      const y = clamp(r.top + r.height * ratio - BOX_H * 0.44, r.top - 10, r.bottom - BOX_H * 0.62);
       applyPos(x, y, true);
       const clipLeft = Math.max(0, Math.round(r.right - x));
-      iframe.style.clipPath = clipLeft > 0 ? `inset(0px 0px 0px ${clipLeft}px)` : 'none';
+      const clipBottom = Math.round(BOX_H * 0.36);
+      iframe.style.clipPath = `inset(0px 0px ${clipBottom}px ${clipLeft}px)`;
       if (peekBubble.style.opacity === '1') {
         peekBubble.style.left = `${clamp(r.right + 34, 56, window.innerWidth - 56)}px`;
         peekBubble.style.top = `${Math.max(28, y + 26)}px`;
@@ -528,7 +535,9 @@
 
   const stopMotion = () => {
     if (animRaf) cancelAnimationFrame(animRaf);
+    if (animTimer) clearTimeout(animTimer);
     animRaf = 0;
+    animTimer = 0;
     send('roamWalk', false);
     send('roamRun', false);
     send('roamGrab', 'none');
@@ -561,65 +570,104 @@
     send('say', 'Up I go!', 1.4);
 
     const t0 = performance.now();
-    const JUMP_DUR = 0.34;
-    const HANG_DUR = 0.68;
-    const CLIMB_DUR = Math.max(0.55, Math.abs(hangY - topY) / 78);
+    const JUMP_DUR = 0.30;
+    const HANG_DUR = 0.62;
+    const CLIMB_DUR = Math.max(0.72, Math.abs(hangY - topY) / 70);
+    const TURN_FACE_DUR = 0.68;
     let stage = 'jumpToEdge';
+    let madeItSaid = false;
+    let scheduled = false;
 
-    const step = (now) => {
+    const scheduleStep = () => {
+      if (scheduled || destroyed || (mode !== 'hang' && mode !== 'climb')) return;
+      scheduled = true;
+      animRaf = requestAnimationFrame(() => {
+        scheduled = false;
+        if (animTimer) { clearTimeout(animTimer); animTimer = 0; }
+        step();
+      });
+      // Safety fallback if rAF is temporarily starved/throttled during WebGL frame work
+      animTimer = window.setTimeout(() => {
+        if (!scheduled) return;
+        scheduled = false;
+        if (animRaf) { cancelAnimationFrame(animRaf); animRaf = 0; }
+        step();
+      }, 90);
+    };
+
+    const step = () => {
       if (destroyed || (mode !== 'hang' && mode !== 'climb')) return;
-      const elapsed = (now - t0) / 1000;
+      const elapsed = Math.max(0, (performance.now() - t0) / 1000);
 
       if (elapsed < JUMP_DUR) {
         const u = elapsed / JUMP_DUR;
-        const arc = Math.sin(u * Math.PI) * 32;
+        const arc = Math.sin(u * Math.PI) * 26;
         applyPos(startX + (grabX - startX) * u, startY + (hangY - startY) * u - arc, true);
-        animRaf = requestAnimationFrame(step);
+        scheduleStep();
         return;
       }
 
       if (elapsed < JUMP_DUR + HANG_DUR) {
         if (stage !== 'hang') {
           stage = 'hang';
-          send('face', 0);
           send('roamJump', { phase: 'idle', duration: 0.1, flip: false });
+          // Turn around to show Mossy's back facing the text ledge while hanging!
           send('roamGrab', 'hang');
+          send('face', 'back');
           send('say', 'Hang on...!', 1.2);
         }
         const ht = (elapsed - JUMP_DUR) / HANG_DUR;
-        const swayX = Math.sin(ht * Math.PI * 2.5) * 6 * (1 - ht * 0.3);
+        const swayX = Math.sin(ht * Math.PI * 2.5) * 5 * (1 - ht * 0.3);
         applyPos(grabX + swayX, hangY + Math.abs(Math.sin(ht * Math.PI * 2.5)) * 2, true);
-        animRaf = requestAnimationFrame(step);
+        scheduleStep();
         return;
       }
 
       const ct = Math.min(1, (elapsed - JUMP_DUR - HANG_DUR) / CLIMB_DUR);
-      if (stage !== 'climb') {
-        stage = 'climb';
-        mode = 'climb';
-        send('roamGrab', 'climb');
-        send('say', 'Hup... hup!', 1.2);
-      }
-      const ease = cruiseEase(ct, Math.abs(hangY - topY));
-      const wiggle = Math.sin(ct * Math.PI * 4) * 3 * (1 - ct);
-      applyPos(grabX + wiggle, hangY + (topY - hangY) * ease, true);
-
       if (ct < 1) {
-        animRaf = requestAnimationFrame(step);
-      } else {
+        if (stage !== 'climb') {
+          stage = 'climb';
+          mode = 'climb';
+          send('roamGrab', 'climb');
+          send('face', 'back');
+          send('say', 'Hup... hup!', 1.2);
+        }
+        const ease = cruiseEase(ct, Math.abs(hangY - topY));
+        const wiggle = Math.sin(ct * Math.PI * 5) * 3 * (1 - ct * 0.4);
+        applyPos(grabX + wiggle, hangY + (topY - hangY) * ease, true);
+        scheduleStep();
+        return;
+      }
+
+      // Reached top ledge: turn BACK AROUND to show smiling face before declaring victory!
+      if (stage !== 'turnBack') {
+        stage = 'turnBack';
+        applyPos(grabX, topY, true);
         send('roamGrab', 'none');
+        send('face', 0);
         send('roamJump', { phase: 'land', duration: 0.24, flip: false });
-        mode = 'idle';
         syncEnvironmentLight(el, ratioX);
+      }
+
+      const turnElapsed = elapsed - (JUMP_DUR + HANG_DUR + CLIMB_DUR);
+      if (!madeItSaid && turnElapsed >= 0.28) {
+        madeItSaid = true;
         send('say', 'Made it!', 1.5);
+      }
+
+      if (turnElapsed < TURN_FACE_DUR) {
+        scheduleStep();
+      } else {
+        if (!madeItSaid) send('say', 'Made it!', 1.5);
+        mode = 'idle';
         if (nextTarget) {
           window.setTimeout(() => {
             if (!destroyed && mode === 'idle') goTo(nextTarget, 'wave');
-          }, 420);
+          }, 360);
         }
       }
     };
-    animRaf = requestAnimationFrame(step);
+    scheduleStep();
   };
 
   // Smooth linear cruise speed with brief soft accel/decel ramps (zero mid-walk speed spike!)
@@ -685,8 +733,8 @@
     animRaf = requestAnimationFrame(step);
   };
 
-  // --- Ballistic Gravity Jump Across Ledges (Anticipation -> Rise -> Apex -> Fall -> Land) ---
-  const launchJumpTo = (el, targetRatioX, landingAction, sayLine) => {
+  // --- Ballistic Gravity Jump Across Ledges (Short crisp bunny-hops for close cards!) ---
+  const launchJumpTo = (el, targetRatioX, landingAction, sayLine, onDone) => {
     if (!el || destroyed) return;
     stopMotion();
     if (mode === 'hide' || hideState) clearHideClip();
@@ -699,20 +747,28 @@
     const startY = curY;
     const dx = dest.x - startX;
     const dy = dest.y - startY;
+    const gap = Math.hypot(dx, dy);
     const dir = dx >= 0 ? 1 : -1;
-    const isFlip = landingAction === 'backflip' || (Math.abs(dy) > 100 && Math.random() < 0.3);
+    const isShortHop = gap < 155 && Math.abs(dy) < 65 && landingAction !== 'backflip';
+    const isFlip =
+      landingAction === 'backflip' ||
+      (!isShortHop && Math.abs(dy) > 120 && gap > 180 && Math.random() < 0.28);
 
-    const GRAVITY = 2400;
-    const arcHeight = Math.min(185, Math.max(70, Math.abs(dx) * 0.22 + (dy < 0 ? 84 : 52)));
+    const GRAVITY = isShortHop ? 2900 : gap < 290 ? 2550 : 2400;
+    const arcHeight = isShortHop
+      ? clamp(20 + gap * 0.14, 18, 42)
+      : gap < 290
+        ? clamp(38 + (gap - 140) * 0.24, 38, 78)
+        : Math.min(155, Math.max(76, gap * 0.20 + (dy < 0 ? 52 : 28)));
     const apexY = Math.min(startY, dest.y) - arcHeight;
-    const hUp = Math.max(28, startY - apexY);
-    const hDown = Math.max(28, dest.y - apexY);
+    const hUp = Math.max(16, startY - apexY);
+    const hDown = Math.max(16, dest.y - apexY);
     const vy0 = -Math.sqrt(2 * GRAVITY * hUp);
     const tUp = Math.sqrt((2 * hUp) / GRAVITY);
     const tDown = Math.sqrt((2 * hDown) / GRAVITY);
     const flightSec = tUp + tDown;
-    const ANTICIPATION_SEC = isFlip ? 0.22 : 0.18;
-    const LAND_SETTLE_SEC = 0.24;
+    const ANTICIPATION_SEC = isFlip ? 0.22 : isShortHop ? 0.11 : 0.16;
+    const LAND_SETTLE_SEC = isShortHop ? 0.16 : 0.22;
 
     const t0 = performance.now();
     let stage = 'anticipation';
@@ -736,11 +792,11 @@
         applyPos(x, y);
 
         let nextStage = 'apex';
-        if (ft < tUp - 0.08) nextStage = 'rise';
-        else if (ft > tUp + 0.08) nextStage = 'fall';
+        if (ft < tUp - 0.06) nextStage = 'rise';
+        else if (ft > tUp + 0.06) nextStage = 'fall';
         if (nextStage !== stage) {
           stage = nextStage;
-          send('roamJump', { phase: nextStage, duration: nextStage === 'apex' ? 0.18 : 0.28, flip: isFlip });
+          send('roamJump', { phase: nextStage, duration: nextStage === 'apex' ? 0.16 : 0.24, flip: isFlip });
         }
         animRaf = requestAnimationFrame(step);
         return;
@@ -749,18 +805,20 @@
         stage = 'land';
         const liveDest = getPerchCoords(el, targetRatioX);
         applyPos(liveDest.x, liveDest.y);
-        send('roamJump', { phase: 'land', duration: 0.28, flip: false });
+        send('roamJump', { phase: 'land', duration: isShortHop ? 0.18 : 0.26, flip: false });
         send('face', 0);
         syncEnvironmentLight(el, targetRatioX);
         const customSay = sayLine || el.getAttribute('data-mossy-say');
         if (customSay) send('say', customSay);
-        else if (Math.random() < 0.45) send('say', DEFAULT_LINES[Math.floor(Math.random() * DEFAULT_LINES.length)]);
+        else if (!isShortHop && Math.random() < 0.4) send('say', DEFAULT_LINES[Math.floor(Math.random() * DEFAULT_LINES.length)]);
       }
       if (ft < flightSec + LAND_SETTLE_SEC) {
         animRaf = requestAnimationFrame(step);
       } else {
         mode = 'idle';
-        if (chameleonEnabled && !landingAction && Math.random() < 0.52) {
+        if (onDone) {
+          onDone();
+        } else if (chameleonEnabled && !landingAction && Math.random() < 0.52) {
           maybeChameleonHide(el);
         } else if (landingAction && !(isFlip && landingAction === 'backflip')) {
           send(pickLandingAction(landingAction));
@@ -791,15 +849,26 @@
       }
     };
 
+    // Prefer the closest edge of adjacent cards/texts for short natural hops!
+    const nextRect = nextEl.getBoundingClientRect();
+    const myCx = curX + SIZE / 2;
+    const isNeighbor = nextEl !== currentPerch && Math.abs(nextRect.left + nextRect.width * 0.5 - myCx) < 420;
+    const goingRightNext = nextRect.left + nextRect.width * 0.5 > myCx;
     const targetRatioX =
-      nextEl.tagName === 'H1' || nextEl.tagName === 'H2'
-        ? 0.5 + (Math.random() - 0.5) * 0.44
-        : 0.24 + Math.random() * 0.52;
+      nextEl === currentPerch
+        ? nextEl.tagName === 'H1' || nextEl.tagName === 'H2'
+          ? 0.5 + (Math.random() - 0.5) * 0.44
+          : 0.24 + Math.random() * 0.52
+        : isNeighbor
+          ? goingRightNext
+            ? 0.16 + Math.random() * 0.12
+            : 0.72 + Math.random() * 0.12
+          : 0.28 + Math.random() * 0.44;
     const dest = getPerchCoords(nextEl, targetRatioX);
     const dy = dest.y - curY;
     const sameSurface =
       nextEl === currentPerch ||
-      (Math.abs(dy) <= 18 && Math.abs(dest.x - curX) <= 180);
+      (Math.abs(dy) <= 18 && Math.abs(dest.x - curX) <= 150);
 
     if (reducedMotion || (sameSurface && stepAction !== 'backflip')) {
       walkAlongSurface(nextEl, targetRatioX, WALK_SPEED, () => {
@@ -812,19 +881,18 @@
       return;
     }
 
-    // Tall upward climb onto a higher card or text line -> GRAB, HANG, CLIMB hand-over-hand!
+    // Tall upward climb onto a higher card or text line -> TURN AROUND, GRAB, HANG, CLIMB!
     if (dy < -95 && stepAction !== 'backflip') {
       grabAndClimb(nextEl, isFinal ? null : el, targetRatioX);
       return;
     }
 
-    // Different ledge: first walk at realistic pace to the nearest edge facing nextEl, THEN hop!
+    // Different ledge: walk to the nearest edge facing nextEl, THEN short/medium hop (chained cleanly via onDone!)
     const hopNext = () => {
       if (isFinal) {
         launchJumpTo(nextEl, targetRatioX, stepAction, stepSay);
       } else {
-        launchJumpTo(nextEl, targetRatioX);
-        window.setTimeout(finishOrNext, 980);
+        launchJumpTo(nextEl, targetRatioX, undefined, undefined, finishOrNext);
       }
     };
 
@@ -967,6 +1035,10 @@
     } else if (msg.mossyEvent === 'dragEnd' && mode === 'drag') {
       iframe.style.cursor = 'grab';
       startGravityDrop(dragVx, dragVy);
+    } else if (msg.mossyEvent === 'rightClick') {
+      if (mode === 'hide' || hideState) {
+        popOutFromHide('Eek! Caught me!');
+      }
     }
   });
 
@@ -1012,11 +1084,21 @@
       return;
     }
 
-    // Otherwise pick another visible ledge -> walk to edge -> ballistic jump!
+    // Otherwise pick one of the CLOSEST neighboring visible ledges -> short natural hop!
     const candidates = getVisiblePerches();
     if (candidates.length === 0) return;
     const pool = candidates.length > 1 ? candidates.filter((c) => c !== currentPerch) : candidates;
-    const next = pool[Math.floor(Math.random() * pool.length)];
+    const myCx = curX + SIZE / 2;
+    const myCy = curY + BOX_H - FOOT_OFFSET;
+    pool.sort((a, b) => {
+      const ra = a.getBoundingClientRect();
+      const rb = b.getBoundingClientRect();
+      const da = Math.hypot(ra.left + ra.width * 0.5 - myCx, ra.top - myCy);
+      const db = Math.hypot(rb.left + rb.width * 0.5 - myCx, rb.top - myCy);
+      return da - db;
+    });
+    const nearPool = pool.slice(0, Math.min(3, pool.length));
+    const next = nearPool[Math.floor(Math.random() * nearPool.length)];
     goTo(next);
   };
 

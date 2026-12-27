@@ -245,14 +245,16 @@ export class MossyEngine {
   private resizeObserver: ResizeObserver;
   private disposed = false;
   private readonly isWidget: boolean;
-  private roamFacing: -1 | 0 | 1 = 0;
+  private roamFacing: -1 | 0 | 1 | 2 = 0; // 2 = turned around showing back (climbing text/cards)
   private roamWalking = false;
   private roamPeek: 'none' | 'top' | 'left' | 'right' = 'none';
   private roamGrab: 'none' | 'hang' | 'climb' = 'none';
+  private roamTurnSnapTimer = 0;
   private roamFallMood: 'none' | 'fall' | 'afterFall' = 'none';
   private afterFallTimer = 0;
   private afterFallDuration = 0.9;
   private lastFlipAngle = 0;
+  private rightClickSeq = 0;
   private roamDragging = false;
   private roamDragTilt = 0;
   private roamDragLastSX = 0;
@@ -1844,8 +1846,94 @@ export class MossyEngine {
     return specific ?? hits[0] ?? null;
   }
 
+  private handleContextMenu = (e: MouseEvent): void => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
+  private handleRightClick(zone: TouchZone, localHit: THREE.Vector3, localNorm: THREE.Vector3): void {
+    this.wake(true);
+    this.hudTimer = 0;
+    if (this.isWidget && window.parent !== window) {
+      window.parent.postMessage({ mossyEvent: 'rightClick' }, '*');
+    }
+    if (!this.isOnBareFaceOrFeature(zone, localHit)) {
+      this.softBody.addLocalImpulse(localHit, localNorm, 0.22, 0.44);
+    }
+    this.softBody.addSquashVelocity(4.8);
+    if (zone === 'nose') {
+      this.face.pulseNose();
+      this.startAction('sneeze', 1.5);
+      this.sound.playSneeze();
+      this.say('Bwah! Right-click boop!', 1.8);
+      return;
+    }
+    if (zone === 'eye') {
+      this.startAction('wink', 1.2);
+      this.sound.playSurprised();
+      this.emitFx('✦', '#38bdf8', 3);
+      this.say('Aha! Secret wink!', 1.7);
+      return;
+    }
+    if (zone === 'foot') {
+      this.hop(4.4);
+      this.startAction('giggle', 1.5);
+      this.sound.playGiggle();
+      this.say('Eek! Sneaky toe tickle!', 1.8);
+      return;
+    }
+    const idx = this.rightClickSeq++ % 5;
+    switch (idx) {
+      case 0:
+        this.startAction('surprised', 1.3);
+        this.hop(4.6);
+        this.sound.playSurprised();
+        this.emitFx('!', '#f59e0b', 2);
+        this.say('Whoa! Silly click!', 1.8);
+        break;
+      case 1:
+        this.startAction('spin', 1.4);
+        this.sound.playWhoosh();
+        this.sound.playGiggle();
+        this.emitFx('✦', '#facc15', 4);
+        this.say('Right-click twirl!', 1.8);
+        break;
+      case 2:
+        this.startAction('wink', 1.3);
+        this.sound.playHappy();
+        this.emitFx('♥', '#fb7185', 3);
+        this.say('Ooh, secret button!', 1.8);
+        break;
+      case 3:
+        this.startAction('peekaboo', 2.2);
+        this.sound.playGiggle();
+        this.say('Caught me!', 1.8);
+        break;
+      default:
+        this.startAction('laugh', 1.9);
+        this.sound.playLaugh();
+        this.emitFx('✦', '#8be026', 3);
+        this.say('Haha! That tickles!', 1.8);
+        break;
+    }
+  }
+
   private handlePointerDown = (e: PointerEvent): void => {
     this.sound.unlock();
+    if (e.button === 2) {
+      e.preventDefault();
+      e.stopPropagation();
+      const hit = this.raycastZone(e);
+      const zone: TouchZone = (hit?.object.userData['zone'] as TouchZone | undefined) ?? 'body';
+      const localHit = new THREE.Vector3();
+      const localNorm = new THREE.Vector3(0, 0, -1);
+      if (hit) {
+        this.rig.worldToLocal(localHit.copy(hit.point));
+        localNorm.copy(localHit).negate().normalize();
+      }
+      this.handleRightClick(zone, localHit, localNorm);
+      return;
+    }
     this.canvas.setPointerCapture(e.pointerId);
     this.pointers.set(e.pointerId, [e.clientX, e.clientY]);
     if (this.pointers.size > 1) {
@@ -2220,7 +2308,11 @@ export class MossyEngine {
     if (e.source !== window.parent || !data?.petCmd) return;
     const cmd = data.petCmd;
     if (cmd === 'face') {
-      if (data.arg === -1 || data.arg === 0 || data.arg === 1) this.roamFacing = data.arg;
+      if (data.arg === -1 || data.arg === 0 || data.arg === 1 || data.arg === 2) {
+        this.roamFacing = data.arg;
+      } else if (data.arg === 'back') {
+        this.roamFacing = 2;
+      }
       return;
     }
     if (cmd === 'roamPeek') {
@@ -2240,12 +2332,20 @@ export class MossyEngine {
       const g = data.arg;
       if (g === 'hang' || g === 'climb' || g === 'none') {
         this.roamGrab = g;
-        if (g !== 'none') {
+        if (g === 'hang' || g === 'climb') {
           this.roamPeek = 'none';
           this.roamWalking = false;
           this.running = false;
           this.roamFallMood = 'none';
+          // Turn around to face the text/wall while climbing!
+          this.roamFacing = 2;
           this.startAction('idle', 0);
+        } else {
+          // Turn back around cleanly to show smiling face once on top!
+          if (this.roamFacing === 2) {
+            this.roamFacing = 0;
+            this.roamTurnSnapTimer = 0.85;
+          }
         }
       }
       return;
@@ -2382,6 +2482,7 @@ export class MossyEngine {
   };
 
   private bindEvents(): void {
+    this.canvas.addEventListener('contextmenu', this.handleContextMenu);
     this.canvas.addEventListener('pointerdown', this.handlePointerDown);
     this.canvas.addEventListener('pointerleave', this.handlePointerLeave);
     window.addEventListener('pointermove', this.handlePointerMove);
@@ -2639,7 +2740,7 @@ export class MossyEngine {
           this.swayVel.y -= clamp(jRes.impactSpeed * 1.65, 3.0, 15.0);
           this.spawnLandingPuffs(this.pos, jRes.impactSpeed);
           this.sound.playLandThump(clamp(jRes.impactSpeed / 6.5, 0.4, 1.45));
-          if (jRes.impactSpeed > 4.6 && !jRes.flipCompleted) {
+          if (jRes.impactSpeed > 6.6 && this.act === 'idle' && !jRes.flipCompleted) {
             this.afterFallTimer = this.afterFallDuration;
             this.say(pick(['Oof! Safe!', 'Whoa, bumpy!', 'Hehe, I am okay!']), 1.6);
           }
@@ -2657,10 +2758,20 @@ export class MossyEngine {
 
     if (this.act === 'angry') wantFace = camFace + Math.PI * 0.85;
     if (this.act === 'dizzy') wantFace = camFace + Math.sin((this.simTime - this.actStart) * 6.5) * 0.72;
-    if (this.roamFacing !== 0) wantFace = camFace + this.roamFacing * 0.72;
+    if (this.roamFacing === 2) wantFace = camFace + Math.PI;
+    else if (this.roamFacing !== 0) wantFace = camFace + this.roamFacing * 0.72;
+    if (this.roamTurnSnapTimer > 0) this.roamTurnSnapTimer = Math.max(0, this.roamTurnSnapTimer - dt);
     const turnErr = wrapAngle(wantFace - this.faceYaw);
     if (!this.cameraRig.spin) {
-      this.faceYaw += turnErr * Math.min(1, dt * (this.act === 'idle' || sleeping ? 1.8 : 5.5));
+      const turnRate =
+        this.roamGrab === 'hang' || this.roamGrab === 'climb'
+          ? 12.5
+          : this.roamTurnSnapTimer > 0
+            ? 11.5
+            : this.act === 'idle' || sleeping
+              ? Math.abs(turnErr) > 0.8 ? 8.5 : 1.8
+              : 6.0;
+      this.faceYaw += turnErr * Math.min(1, dt * turnRate);
     }
 
     // Grounded in-place walking driven by mossy-roamer.js
@@ -3118,7 +3229,27 @@ export class MossyEngine {
       } else {
         f.vel.set(0, 0, 0);
         const other = this.feet[1 - idx]!;
-        if (this.roamWalking || (this.isWidget && this.running && !this.settings.autoBehavior)) {
+        if (this.roamPeek === 'left' || this.roamPeek === 'right') {
+          // Tuck both legs strictly inward toward the hidden card side so zero feet dangle out during side peek!
+          f.step = null;
+          const hideSide = this.roamPeek === 'left' ? 1 : -1;
+          f.pos.set(
+            this.pos.x + Math.cos(this.faceYaw) * (hideSide * 0.42 + f.side * 0.14),
+            ankleY,
+            this.pos.z - Math.sin(this.faceYaw) * (hideSide * 0.42 + f.side * 0.14) - 0.10,
+          );
+          f.yaw = this.faceYaw;
+        } else if (this.roamGrab === 'hang') {
+          // Gentle kicking/dangling feet while hanging onto text edge!
+          f.step = null;
+          const kick = Math.sin(this.simTime * 7.5 + idx * Math.PI) * 0.12;
+          f.pos.set(
+            this.pos.x + Math.cos(this.faceYaw) * spread * f.side + fw.x * (reach + kick),
+            ankleY + 0.04 + Math.max(0, kick) * 0.6,
+            this.pos.z - Math.sin(this.faceYaw) * spread * f.side + fw.z * (reach + kick),
+          );
+          f.yaw = this.faceYaw;
+        } else if (this.roamWalking || (this.isWidget && this.running && !this.settings.autoBehavior)) {
           // Real alternating treadmill footstep cycle matched to natural walking speed (~2 steps/sec!)
           const freq = this.running ? 11.2 : 6.0;
           const phase = this.simTime * freq + (idx === 0 ? 0 : Math.PI);
@@ -3429,11 +3560,12 @@ export class MossyEngine {
 
   public dispose(): void {
     this.disposed = true;
-    if (this.isWidget) {
+    if (this.isWidget && !parseEmbedConfig(window.location.search, window.location.hash).isWidget) {
       delete document.documentElement.dataset['widget'];
     }
     cancelAnimationFrame(this.rafId);
     this.resizeObserver.disconnect();
+    this.canvas.removeEventListener('contextmenu', this.handleContextMenu);
     this.canvas.removeEventListener('pointerdown', this.handlePointerDown);
     this.canvas.removeEventListener('pointerleave', this.handlePointerLeave);
     window.removeEventListener('pointermove', this.handlePointerMove);

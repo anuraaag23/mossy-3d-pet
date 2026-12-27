@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { AppSettings, FloatingFx, FurColorName, HudSnapshot, OutfitId, SkinToneName } from './core/types';
 import { loadSettings, saveSettings } from './core/storage';
+import { parseEmbedConfig } from './core/embedConfig';
 import { MossyEngine } from './scene/MossyEngine';
 import { Hud } from './ui/Hud';
 import { Dock, type DockTabId } from './ui/Dock';
@@ -8,38 +9,47 @@ import { WardrobeSheet } from './ui/WardrobeSheet';
 import { SettingsSheet } from './ui/SettingsSheet';
 import { ActionsSheet, type ActivityTriggerId } from './ui/ActionsSheet';
 
-const INITIAL_HUD: HudSnapshot = {
-  mood: 'Happy',
-  action: 'idle',
-  needs: { hunger: 0.22, energy: 0.88, fun: 0.74, love: 0.68 },
-  speech: null,
-  speechScreenX: 300,
-  speechScreenY: 160,
-  furColor: 'Lime',
-  skinTone: 'Match',
-  outfit: 'none',
-  spin: false,
-  isSleeping: false,
-  isWidget: false,
-  lastZone: null,
-  diagnostics: {
-    fps: 60,
-    frameTimeMs: 16.6,
-    strandCount: 0,
-    clothParticles: 0,
-    activeAction: 'idle',
-    quality: 'high',
-    modelSource: 'procedural-fallback',
-    gpuRenderer: '',
-    reflectionStatus: 'off',
-  },
-};
+function getInitialHud(): HudSnapshot {
+  const isWidget =
+    typeof window !== 'undefined'
+      ? parseEmbedConfig(window.location.search, window.location.hash).isWidget
+      : false;
+  if (isWidget && typeof document !== 'undefined') {
+    document.documentElement.dataset['widget'] = 'true';
+  }
+  return {
+    mood: 'Happy',
+    action: 'idle',
+    needs: { hunger: 0.22, energy: 0.88, fun: 0.74, love: 0.68 },
+    speech: null,
+    speechScreenX: 300,
+    speechScreenY: 160,
+    furColor: 'Lime',
+    skinTone: 'Match',
+    outfit: 'none',
+    spin: false,
+    isSleeping: false,
+    isWidget,
+    lastZone: null,
+    diagnostics: {
+      fps: 60,
+      frameTimeMs: 16.6,
+      strandCount: 0,
+      clothParticles: 0,
+      activeAction: 'idle',
+      quality: 'high',
+      modelSource: 'procedural-fallback',
+      gpuRenderer: '',
+      reflectionStatus: 'off',
+    },
+  };
+}
 
 export const App: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<MossyEngine | null>(null);
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
-  const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
+  const [hud, setHud] = useState<HudSnapshot>(() => getInitialHud());
   const [fxList, setFxList] = useState<FloatingFx[]>([]);
   const [activeTab, setActiveTab] = useState<DockTabId>('pet');
   const [wardrobeOpen, setWardrobeOpen] = useState(false);
