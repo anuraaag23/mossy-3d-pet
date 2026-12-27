@@ -21,16 +21,20 @@
   const BASE_URL = (ds.mossySrc || 'http://localhost:5173/').replace(/\/+$/, '') + '/';
   const SIZE = Math.max(100, Math.min(280, Number(ds.size) || 148));
   const BOX_H = Math.round(SIZE * 1.08);
+  // Spacious transparent WebGL frame so arms, backflips, confetti, bubbles & dust puffs are NEVER cut!
+  const FRAME_W = Math.round(SIZE * 1.72);
+  const FRAME_H = Math.round(SIZE * 1.72);
   const COLOR = ds.color || 'Lime';
   const SKIN = ds.skin || 'Match';
   const OUTFIT = ds.outfit || 'none';
   const QUALITY = ds.quality || 'eco';
   const DENSITY = ds.density || '0.65';
   const ZOOM = ds.zoom || '1.35';
+  const EFFECTIVE_ZOOM = (Number(ZOOM) * (FRAME_H / BOX_H)).toFixed(3);
   const THEME = ds.theme || 'light';
   const SELECTOR = ds.perch || 'h1, h2, h3, img, .card, .slide.active, [data-mossy-perch]';
-  const INTERVAL_MS = Math.max(3000, Number(ds.interval) || 5600);
-  const FOOT_OFFSET = Number(ds.footOffset) || Math.round(SIZE * 0.26);
+  const INTERVAL_MS = Math.max(7000, Number(ds.interval) || 11500);
+  const FOOT_OFFSET = Number(ds.footOffset) || Math.round(FRAME_H * 0.355);
   const CHAMELEON_DEFAULT = ds.chameleon !== '0' && ds.chameleon !== 'false';
   const ORIGIN = (() => {
     try {
@@ -46,12 +50,13 @@
   const iframe = document.createElement('iframe');
   const params = new URLSearchParams({
     widget: '1',
+    hostBubble: '1',
     color: COLOR,
     skin: SKIN,
     outfit: OUTFIT,
     quality: QUALITY,
     density: DENSITY,
-    zoom: ZOOM,
+    zoom: EFFECTIVE_ZOOM,
     theme: THEME,
     auto: '0',
     greet: '0',
@@ -64,8 +69,8 @@
     'position:fixed',
     'left:0',
     'top:0',
-    `width:${SIZE}px`,
-    `height:${BOX_H}px`,
+    `width:${FRAME_W}px`,
+    `height:${FRAME_H}px`,
     'border:0',
     'background:transparent',
     'z-index:2147483000',
@@ -90,12 +95,19 @@
     }
   };
 
-  let curX = Math.max(16, window.innerWidth - SIZE - 20);
-  let curY = Math.max(16, window.innerHeight - BOX_H - 16);
+  // Spawn grounded on the bottom floor — NEVER flying straight up on initial load!
+  let curX = Math.max(8, window.innerWidth - FRAME_W * 0.85 - 24);
+  let curY = window.innerHeight - FRAME_H + FOOT_OFFSET - 10;
   let currentPerch = null;
   let perchRatioX = 0.5;
-  let mode = 'idle'; // 'idle' | 'walk' | 'jump' | 'drag' | 'fall' | 'hide'
+  let mode = 'idle'; // 'idle' | 'walk' | 'jump' | 'drag' | 'fall' | 'hide' | 'hang' | 'climb'
   let hideState = null; // { el, side: 'top' | 'left' | 'right', ratio }
+  let bubbleOffsetX = 0;
+  let bubbleOffsetY = 0;
+  let bubbleTiltDeg = 0;
+  let bubbleScale = 1;
+  let bubbleAnchorOverride = null; // { x, y } used only while peeking behind a card edge
+  let peekBubble = null;
   let paused = false;
   let destroyed = false;
   let chameleonEnabled = CHAMELEON_DEFAULT;
@@ -124,14 +136,19 @@
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
   const applyPos = (x, y, allowFree = false) => {
+    const padX = (FRAME_W - SIZE) / 2;
     if (allowFree) {
-      curX = clamp(x, -SIZE * 0.25, window.innerWidth - SIZE * 0.75);
-      curY = clamp(y, -BOX_H * 0.15, window.innerHeight - BOX_H * 0.85);
+      curX = clamp(x, -FRAME_W * 0.55, window.innerWidth - FRAME_W * 0.45);
+      curY = clamp(y, -FRAME_H * 0.45, window.innerHeight - FRAME_H * 0.45);
     } else {
-      curX = clamp(x, 4, window.innerWidth - SIZE - 4);
-      curY = clamp(y, 4, window.innerHeight - BOX_H - 4);
+      // Keep visible pet body inside viewport while letting transparent FX padding extend freely!
+      curX = clamp(x, -padX + 4, window.innerWidth - FRAME_W + padX - 4);
+      curY = clamp(y, -Math.round(FRAME_H * 0.28), window.innerHeight - FRAME_H + FOOT_OFFSET - 6);
     }
     iframe.style.transform = `translate3d(${curX.toFixed(1)}px, ${curY.toFixed(1)}px, 0)`;
+    if (!bubbleAnchorOverride && peekBubble && peekBubble.style.opacity === '1') {
+      syncBubblePos();
+    }
   };
   applyPos(curX, curY);
 
@@ -141,9 +158,9 @@
     const leftEdge = r.left + minPad;
     const rightEdge = Math.max(leftEdge, r.right - minPad);
     const cx = clamp(r.left + r.width * ratioX, leftEdge, rightEdge);
-    const x = cx - SIZE / 2;
-    const y = r.top - BOX_H + FOOT_OFFSET;
-    return { x, y, cx, rect: r, leftX: leftEdge - SIZE / 2, rightX: rightEdge - SIZE / 2 };
+    const x = cx - FRAME_W / 2;
+    const y = r.top - FRAME_H + FOOT_OFFSET;
+    return { x, y, cx, rect: r, leftX: leftEdge - FRAME_W / 2, rightX: rightEdge - FRAME_W / 2 };
   };
 
   const getVisiblePerches = () => {
@@ -334,13 +351,13 @@
   const maybeChameleonHide = (el) => {
     if (!chameleonEnabled || camouflaged || mode !== 'idle') return;
     const now = performance.now();
-    if (now - lastChameleonAt < 9500) return;
+    if (now - lastChameleonAt < 18000) return;
     const sample = sampleElementColor(el || document.body, perchRatioX);
     const sat = Math.max(sample.r, sample.g, sample.b) - Math.min(sample.r, sample.g, sample.b);
-    // Higher instinct to camouflage on vivid colored images/slides or dark sections!
-    const chance = sat > 45 ? 0.62 : sample.lum < 0.35 ? 0.55 : 0.24;
+    // Calm occasional camouflage rather than instant color-switching after every move
+    const chance = sat > 45 ? 0.34 : sample.lum < 0.35 ? 0.28 : 0.12;
     if (Math.random() < chance) {
-      blendIntoSurface(el);
+      blendIntoSurface(el, Math.random() < 0.45 ? HIDE_LINES[Math.floor(Math.random() * HIDE_LINES.length)] : '');
     }
   };
 
@@ -357,101 +374,158 @@
 
   const clearHideClip = () => {
     hideState = null;
+    bubbleAnchorOverride = null;
     iframe.style.clipPath = 'none';
     send('roamPeek', 'none');
     hidePeekBubble();
   };
 
-  // Host-level unclipped glass speech bubble used ONLY while Mossy is clipped behind a card!
-  const peekBubble = document.createElement('div');
+  // True Apple Liquid Glass host-level bubble — blurs the ACTUAL website cards/images/text behind Mossy!
+  peekBubble = document.createElement('div');
   peekBubble.style.cssText = [
     'position:fixed',
     'left:0',
     'top:0',
     'transform:translate(-50%, -100%)',
-    'padding:4px 10px',
+    'transform-origin:center center',
+    'padding:6px 12px',
     'border-radius:999px',
-    'background:rgba(255,255,255,0.92)',
+    'background:linear-gradient(155deg, rgba(255,255,255,0.58) 0%, rgba(255,255,255,0.24) 100%)',
+    'backdrop-filter:blur(24px) saturate(1.9)',
+    '-webkit-backdrop-filter:blur(24px) saturate(1.9)',
     'color:#0f172a',
-    'font:600 11px/1.2 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif',
-    'box-shadow:0 6px 20px rgba(15,23,42,0.14)',
-    'border:1px solid rgba(15,23,42,0.08)',
+    'font:600 11.5px/1.22 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif',
+    'letter-spacing:-0.01em',
+    'box-shadow:0 10px 28px rgba(15,23,42,0.14),0 2px 6px rgba(15,23,42,0.08),inset 0 1px 0 rgba(255,255,255,0.88),inset 0 -1px 0 rgba(255,255,255,0.24)',
+    'border:1px solid rgba(255,255,255,0.68)',
     'pointer-events:none',
     'z-index:2147483001',
     'white-space:nowrap',
     'opacity:0',
-    'transition:opacity 200ms ease',
+    'transition:opacity 180ms ease,transform 80ms linear',
   ].join(';');
   document.body.appendChild(peekBubble);
   let peekBubbleTimer = 0;
+
+  const syncBubblePos = () => {
+    const baseX = bubbleAnchorOverride ? bubbleAnchorOverride.x : curX + FRAME_W / 2;
+    const baseY = bubbleAnchorOverride ? bubbleAnchorOverride.y : curY + FRAME_H - FOOT_OFFSET - Math.round(SIZE * 0.68);
+    peekBubble.style.left = `${clamp(baseX + bubbleOffsetX, 64, window.innerWidth - 64)}px`;
+    peekBubble.style.top = `${Math.max(28, baseY + bubbleOffsetY)}px`;
+    peekBubble.style.transform = `translate(-50%, -100%) rotate(${bubbleTiltDeg.toFixed(1)}deg) scale(${bubbleScale.toFixed(2)})`;
+  };
 
   const hidePeekBubble = () => {
     clearTimeout(peekBubbleTimer);
     peekBubble.style.opacity = '0';
   };
 
-  const showPeekBubble = (text, anchorX, anchorY) => {
+  const showPeekBubble = (text, anchorX, anchorY, durationMs = 1900, tilt = 0) => {
+    if (!text) {
+      hidePeekBubble();
+      return;
+    }
     peekBubble.textContent = text;
-    peekBubble.style.left = `${clamp(anchorX, 56, window.innerWidth - 56)}px`;
-    peekBubble.style.top = `${Math.max(28, anchorY)}px`;
+    if (anchorX !== undefined && anchorY !== undefined) {
+      bubbleAnchorOverride = { x: anchorX, y: anchorY };
+      bubbleOffsetX = 0;
+      bubbleOffsetY = 0;
+    }
+    bubbleTiltDeg = tilt;
+    syncBubblePos();
     peekBubble.style.opacity = '1';
     clearTimeout(peekBubbleTimer);
-    peekBubbleTimer = window.setTimeout(hidePeekBubble, 2600);
+    peekBubbleTimer = window.setTimeout(() => {
+      peekBubble.style.opacity = '0';
+      bubbleAnchorOverride = null;
+    }, durationMs);
+  };
+
+  // Detect whether left or right side of a card has real open space (not blocked by viewport or sibling card!)
+  const hasSideClearance = (el, side) => {
+    const r = el.getBoundingClientRect();
+    if (side === 'left' && r.left < SIZE * 0.62) return false;
+    if (side === 'right' && window.innerWidth - r.right < SIZE * 0.62) return false;
+    const testX = side === 'left' ? r.left - 34 : r.right + 34;
+    const testY = r.top + r.height * 0.45;
+    const blockers = document.elementsFromPoint(clamp(testX, 1, window.innerWidth - 1), clamp(testY, 1, window.innerHeight - 1));
+    for (const b of blockers) {
+      if (b === iframe || b === peekBubble || b === el || b === document.body || b === document.documentElement) continue;
+      if (b.matches && b.matches('.card, .photo-card, img, .carousel, .slide, main > *')) {
+        if (b.contains(el)) continue;
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const choosePeekSide = (el, requested) => {
+    if (requested === 'top') return 'top';
+    if ((requested === 'left' || requested === 'right') && hasSideClearance(el, requested)) {
+      return requested;
+    }
+    // Requested side is blocked or unspecified — pick whichever open edge has real breathing room!
+    const leftOk = hasSideClearance(el, 'left');
+    const rightOk = hasSideClearance(el, 'right');
+    if (leftOk && !rightOk) return 'left';
+    if (rightOk && !leftOk) return 'right';
+    if (leftOk && rightOk) {
+      const r = el.getBoundingClientRect();
+      return r.left > window.innerWidth - r.right ? 'left' : 'right';
+    }
+    return 'top';
   };
 
   /**
-   * Computes exact iframe clip-path so Mossy hides cleanly BEHIND a real card border
-   * (zero DOM reparenting, zero iframe reload!) showing half-face, eyes & gripping hands.
+   * Computes exact iframe clip-path so Mossy hides cleanly behind a real card border
+   * — ONLY the card's vertical edge clips Mossy (ZERO flat mid-air bottom cut!).
    */
   const applyHideTransformAndClip = (el, side, ratio, slideT = 1) => {
     const r = el.getBoundingClientRect();
     const ease = 1 - Math.pow(1 - slideT, 3);
     if (side === 'top') {
-      const standY = r.top - BOX_H + FOOT_OFFSET;
-      // Slide down just enough so upper head, full wide eyes, nose tip & BOTH gripping hands rest ON the card border!
-      const hiddenDepth = Math.round(BOX_H * 0.16);
+      const standY = r.top - FRAME_H + FOOT_OFFSET;
+      const hiddenDepth = Math.round(SIZE * 0.17);
       const y = standY + hiddenDepth * ease;
-      const x = clamp(r.left + r.width * ratio - SIZE / 2, r.left + 12 - SIZE / 2, r.right - 12 - SIZE / 2);
+      const x = clamp(r.left + r.width * ratio - FRAME_W / 2, r.left + 12 - FRAME_W / 2, r.right - 12 - FRAME_W / 2);
       applyPos(x, y, true);
-      const clipBottom = Math.max(0, Math.round(y + BOX_H - r.top));
+      const clipBottom = Math.max(0, Math.round(y + FRAME_H - r.top));
       iframe.style.clipPath = clipBottom > 0 ? `inset(0px 0px ${clipBottom}px 0px)` : 'none';
-      if (peekBubble.style.opacity === '1') {
-        peekBubble.style.left = `${clamp(x + SIZE / 2, 56, window.innerWidth - 56)}px`;
-        peekBubble.style.top = `${Math.max(28, r.top - BOX_H * 0.56)}px`;
+      if (bubbleAnchorOverride) {
+        bubbleAnchorOverride = { x: clamp(x + FRAME_W / 2, 64, window.innerWidth - 64), y: Math.max(28, r.top - SIZE * 0.62) };
+        if (peekBubble.style.opacity === '1') syncBubblePos();
       }
     } else if (side === 'left') {
-      // Slide RIGHT just enough for tilted upper head, eye, tuft & gripping hand — crop bottom so ZERO legs ever show!
-      const slideIn = Math.round(SIZE * 0.15 * ease);
-      const x = r.left - SIZE * 0.66 + slideIn;
-      const y = clamp(r.top + r.height * ratio - BOX_H * 0.44, r.top - 10, r.bottom - BOX_H * 0.62);
+      // Lean OUT to the LEFT; vertical card edge alone hides Mossy's right side & tucked legs (zero flat bottom cut!)
+      const slideOut = Math.round(SIZE * 0.12 * ease);
+      const x = r.left - FRAME_W / 2 + SIZE * 0.04 - slideOut;
+      const y = clamp(r.top + r.height * ratio - FRAME_H + FOOT_OFFSET + SIZE * 0.12, r.top - FRAME_H * 0.34, r.bottom - FRAME_H * 0.72);
       applyPos(x, y, true);
-      const clipRight = Math.max(0, Math.round(x + SIZE - r.left));
-      const clipBottom = Math.round(BOX_H * 0.36);
-      iframe.style.clipPath = `inset(0px ${clipRight}px ${clipBottom}px 0px)`;
-      if (peekBubble.style.opacity === '1') {
-        peekBubble.style.left = `${clamp(r.left - 34, 56, window.innerWidth - 56)}px`;
-        peekBubble.style.top = `${Math.max(28, y + 26)}px`;
-        peekBubble.style.transform = 'translate(-50%, -100%) rotate(-9deg)';
+      const clipRight = Math.max(0, Math.round(x + FRAME_W - r.left));
+      iframe.style.clipPath = `inset(0px ${clipRight}px 0px 0px)`;
+      if (bubbleAnchorOverride) {
+        bubbleAnchorOverride = { x: clamp(r.left - 34, 64, window.innerWidth - 64), y: Math.max(28, y + FRAME_H * 0.32) };
+        bubbleTiltDeg = -9;
+        if (peekBubble.style.opacity === '1') syncBubblePos();
       }
     } else {
-      // Slide LEFT just enough for tilted upper head, eye, tuft & gripping hand — crop bottom so ZERO legs ever show!
-      const slideIn = Math.round(SIZE * 0.15 * ease);
-      const x = r.right - SIZE * 0.34 - slideIn;
-      const y = clamp(r.top + r.height * ratio - BOX_H * 0.44, r.top - 10, r.bottom - BOX_H * 0.62);
+      // Lean OUT to the RIGHT; vertical card edge alone hides Mossy's left side & tucked legs (zero flat bottom cut!)
+      const slideOut = Math.round(SIZE * 0.12 * ease);
+      const x = r.right - FRAME_W / 2 - SIZE * 0.04 + slideOut;
+      const y = clamp(r.top + r.height * ratio - FRAME_H + FOOT_OFFSET + SIZE * 0.12, r.top - FRAME_H * 0.34, r.bottom - FRAME_H * 0.72);
       applyPos(x, y, true);
       const clipLeft = Math.max(0, Math.round(r.right - x));
-      const clipBottom = Math.round(BOX_H * 0.36);
-      iframe.style.clipPath = `inset(0px 0px ${clipBottom}px ${clipLeft}px)`;
-      if (peekBubble.style.opacity === '1') {
-        peekBubble.style.left = `${clamp(r.right + 34, 56, window.innerWidth - 56)}px`;
-        peekBubble.style.top = `${Math.max(28, y + 26)}px`;
-        peekBubble.style.transform = 'translate(-50%, -100%) rotate(9deg)';
+      iframe.style.clipPath = `inset(0px 0px 0px ${clipLeft}px)`;
+      if (bubbleAnchorOverride) {
+        bubbleAnchorOverride = { x: clamp(r.right + 34, 64, window.innerWidth - 64), y: Math.max(28, y + FRAME_H * 0.32) };
+        bubbleTiltDeg = 9;
+        if (peekBubble.style.opacity === '1') syncBubblePos();
       }
     }
   };
 
-  /** Hide behind a card showing upper head, wide peeking eyes & gripping hands! */
-  const hideBehind = (target, side = 'top', ratio = 0.5, withCamo = true) => {
+  /** Hide behind a card showing upper head, wide peeking eye & edge-gripping hand! */
+  const hideBehind = (target, side, ratio = 0.48, withCamo = true) => {
     if (destroyed || mode === 'drag') return;
     const el =
       (typeof target === 'string' ? document.querySelector(target) : target) ||
@@ -460,13 +534,14 @@
       getVisiblePerches()[0];
     if (!el) return;
 
+    const chosenSide = choosePeekSide(el, side);
     stopMotion();
     currentPerch = el;
     perchRatioX = ratio;
     mode = 'hide';
-    hideState = { el, side, ratio };
+    hideState = { el, side: chosenSide, ratio };
     send('face', 0);
-    send('roamPeek', side);
+    send('roamPeek', chosenSide);
     if (withCamo && chameleonEnabled) {
       const sample = syncEnvironmentLight(el, ratio);
       const sat = Math.max(sample.r, sample.g, sample.b) - Math.min(sample.r, sample.g, sample.b);
@@ -479,25 +554,21 @@
       send('setColor', COLOR);
     }
     send('say', '');
+    applyHideTransformAndClip(el, chosenSide, ratio, 0.15);
     const r = el.getBoundingClientRect();
-    applyHideTransformAndClip(el, side, ratio, 0.15);
-    const label = side === 'top' ? 'Shh... hiding!' : 'Peekaboo!';
-    const ax = side === 'top' ? r.left + r.width * ratio : side === 'left' ? r.left - 34 : r.right + 34;
-    const ay = side === 'top' ? r.top - BOX_H * 0.56 : r.top + r.height * ratio - BOX_H * 0.40;
-    peekBubble.style.transform =
-      side === 'left'
-        ? 'translate(-50%, -100%) rotate(-9deg)'
-        : side === 'right'
-          ? 'translate(-50%, -100%) rotate(9deg)'
-          : 'translate(-50%, -100%)';
-    showPeekBubble(label, ax, ay);
+    if (Math.random() < 0.72 || side !== undefined) {
+      const label = chosenSide === 'top' ? 'Shh... hiding!' : 'Peekaboo!';
+      const ax = chosenSide === 'top' ? r.left + r.width * ratio : chosenSide === 'left' ? r.left - 34 : r.right + 34;
+      const ay = chosenSide === 'top' ? r.top - SIZE * 0.62 : r.top + r.height * ratio - SIZE * 0.46;
+      showPeekBubble(label, ax, ay, 2100, chosenSide === 'left' ? -9 : chosenSide === 'right' ? 9 : 0);
+    }
 
     const t0 = performance.now();
-    const DUR = 0.42;
-    const step = (now) => {
+    const DUR = 0.44;
+    const step = () => {
       if (destroyed || mode !== 'hide' || !hideState) return;
-      const t = Math.min(1, (now - t0) / 1000 / DUR);
-      applyHideTransformAndClip(el, side, ratio, t);
+      const t = Math.min(1, (performance.now() - t0) / 1000 / DUR);
+      applyHideTransformAndClip(el, chosenSide, ratio, t);
       if (t < 1) {
         animRaf = requestAnimationFrame(step);
       }
@@ -507,10 +578,10 @@
     clearTimeout(camoTimer);
     camoTimer = window.setTimeout(() => {
       if (!destroyed && mode === 'hide') popOutFromHide('Aha! Peekaboo!');
-    }, 4800 + Math.random() * 2000);
+    }, 5200 + Math.random() * 2500);
   };
 
-  const popOutFromHide = (line = 'Peekaboo!') => {
+  const popOutFromHide = (line = '') => {
     if (mode !== 'hide' && !hideState) return;
     stopMotion();
     const el = hideState?.el || currentPerch;
@@ -521,14 +592,14 @@
     mode = 'idle';
     if (el) {
       const r = el.getBoundingClientRect();
-      if (side === 'top') applyPos(r.left + r.width * ratio - SIZE / 2, r.top - BOX_H + FOOT_OFFSET);
-      else if (side === 'left') applyPos(r.left - SIZE * 0.65, r.top + r.height * ratio - BOX_H * 0.5, true);
-      else applyPos(r.right - SIZE * 0.35, r.top + r.height * ratio - BOX_H * 0.5, true);
+      if (side === 'top') applyPos(r.left + r.width * ratio - FRAME_W / 2, r.top - FRAME_H + FOOT_OFFSET);
+      else if (side === 'left') applyPos(r.left - FRAME_W / 2 - SIZE * 0.16, r.top + r.height * ratio - FRAME_H + FOOT_OFFSET, true);
+      else applyPos(r.right - FRAME_W / 2 + SIZE * 0.16, r.top + r.height * ratio - FRAME_H + FOOT_OFFSET, true);
     }
     send('reveal', { line });
     if (side !== 'top') {
       window.setTimeout(() => {
-        if (!destroyed && mode === 'idle' && el) launchJumpTo(el, 0.5, 'wave', line);
+        if (!destroyed && mode === 'idle' && el) launchJumpTo(el, 0.5, 'wave', '');
       }, 260);
     }
   };
@@ -556,9 +627,9 @@
     if (camouflaged) reveal();
 
     const r = el.getBoundingClientRect();
-    const grabX = clamp(r.left + r.width * ratioX - SIZE / 2, 4, window.innerWidth - SIZE - 4);
-    const hangY = clamp(r.top - Math.round(SIZE * 0.22), 4, window.innerHeight - BOX_H - 4);
-    const topY = r.top - BOX_H + FOOT_OFFSET;
+    const grabX = clamp(r.left + r.width * ratioX - FRAME_W / 2, -((FRAME_W - SIZE) / 2) + 4, window.innerWidth - FRAME_W + ((FRAME_W - SIZE) / 2) - 4);
+    const hangY = clamp(r.top - FRAME_H + FOOT_OFFSET + Math.round(SIZE * 0.34), -FRAME_H * 0.3, window.innerHeight - FRAME_H + FOOT_OFFSET - 4);
+    const topY = r.top - FRAME_H + FOOT_OFFSET;
     const startX = curX;
     const startY = curY;
 
@@ -567,7 +638,7 @@
     perchRatioX = ratioX;
     send('face', grabX >= startX ? 1 : -1);
     send('roamJump', { phase: 'rise', duration: 0.3, flip: false });
-    send('say', 'Up I go!', 1.4);
+    if (Math.random() < 0.35) send('say', 'Up I go!', 1.3);
 
     const t0 = performance.now();
     const JUMP_DUR = 0.30;
@@ -614,7 +685,6 @@
           // Turn around to show Mossy's back facing the text ledge while hanging!
           send('roamGrab', 'hang');
           send('face', 'back');
-          send('say', 'Hang on...!', 1.2);
         }
         const ht = (elapsed - JUMP_DUR) / HANG_DUR;
         const swayX = Math.sin(ht * Math.PI * 2.5) * 5 * (1 - ht * 0.3);
@@ -630,7 +700,7 @@
           mode = 'climb';
           send('roamGrab', 'climb');
           send('face', 'back');
-          send('say', 'Hup... hup!', 1.2);
+          if (Math.random() < 0.35) send('say', 'Hup... hup!', 1.1);
         }
         const ease = cruiseEase(ct, Math.abs(hangY - topY));
         const wiggle = Math.sin(ct * Math.PI * 5) * 3 * (1 - ct * 0.4);
@@ -652,13 +722,12 @@
       const turnElapsed = elapsed - (JUMP_DUR + HANG_DUR + CLIMB_DUR);
       if (!madeItSaid && turnElapsed >= 0.28) {
         madeItSaid = true;
-        send('say', 'Made it!', 1.5);
+        if (Math.random() < 0.45) send('say', 'Made it!', 1.4);
       }
 
       if (turnElapsed < TURN_FACE_DUR) {
         scheduleStep();
       } else {
-        if (!madeItSaid) send('say', 'Made it!', 1.5);
         mode = 'idle';
         if (nextTarget) {
           window.setTimeout(() => {
@@ -718,7 +787,7 @@
       const liveDest = getPerchCoords(el, targetRatioX);
       const x = startX + (liveDest.x - startX) * ease;
       const rNow = el.getBoundingClientRect();
-      perchRatioX = clamp((x + SIZE / 2 - rNow.left) / Math.max(1, rNow.width), 0.12, 0.88);
+      perchRatioX = clamp((x + FRAME_W / 2 - rNow.left) / Math.max(1, rNow.width), 0.12, 0.88);
       applyPos(x, liveDest.y);
       syncEnvironmentLight(el, perchRatioX);
       if (t < 1) {
@@ -809,8 +878,8 @@
         send('face', 0);
         syncEnvironmentLight(el, targetRatioX);
         const customSay = sayLine || el.getAttribute('data-mossy-say');
-        if (customSay) send('say', customSay);
-        else if (!isShortHop && Math.random() < 0.4) send('say', DEFAULT_LINES[Math.floor(Math.random() * DEFAULT_LINES.length)]);
+        if (customSay && (sayLine || Math.random() < 0.28)) send('say', customSay, 1.5);
+        else if (!isShortHop && Math.random() < 0.18) send('say', DEFAULT_LINES[Math.floor(Math.random() * DEFAULT_LINES.length)], 1.4);
       }
       if (ft < flightSec + LAND_SETTLE_SEC) {
         animRaf = requestAnimationFrame(step);
@@ -851,7 +920,7 @@
 
     // Prefer the closest edge of adjacent cards/texts for short natural hops!
     const nextRect = nextEl.getBoundingClientRect();
-    const myCx = curX + SIZE / 2;
+    const myCx = curX + FRAME_W / 2;
     const isNeighbor = nextEl !== currentPerch && Math.abs(nextRect.left + nextRect.width * 0.5 - myCx) < 420;
     const goingRightNext = nextRect.left + nextRect.width * 0.5 > myCx;
     const targetRatioX =
@@ -898,10 +967,10 @@
 
     if (currentPerch && currentPerch !== nextEl) {
       const rCur = currentPerch.getBoundingClientRect();
-      const goingRight = dest.cx > curX + SIZE / 2;
+      const goingRight = dest.cx > curX + FRAME_W / 2;
       const edgeRatio = goingRight ? 0.86 : 0.14;
-      const edgeX = rCur.left + rCur.width * edgeRatio - SIZE / 2;
-      if (Math.abs(edgeX - curX) > 26 && Math.abs(rCur.top - (curY + BOX_H - FOOT_OFFSET)) < 24) {
+      const edgeX = rCur.left + rCur.width * edgeRatio - FRAME_W / 2;
+      if (Math.abs(edgeX - curX) > 26 && Math.abs(rCur.top - (curY + FRAME_H - FOOT_OFFSET)) < 24) {
         walkAlongSurface(currentPerch, edgeRatio, WALK_EDGE_SPEED, hopNext);
         return;
       }
@@ -918,14 +987,16 @@
     let curVx = clamp(vx, -900, 900);
     let curVy = clamp(vy, -750, 900);
     const GRAVITY = 2100;
-    const floorY = window.innerHeight - BOX_H - 6;
-    let prevFeetY = y + BOX_H - FOOT_OFFSET;
+    const floorY = window.innerHeight - FRAME_H + FOOT_OFFSET - 8;
+    const padX = (FRAME_W - SIZE) / 2;
+    let prevFeetY = y + FRAME_H - FOOT_OFFSET;
     let lastNow = performance.now();
     let fallFaceSent = false;
     send('roamJump', { phase: curVy < 0 ? 'rise' : 'fall', duration: 0.35, flip: false });
 
-    const step = (now) => {
+    const step = () => {
       if (destroyed || mode !== 'fall') return;
+      const now = performance.now();
       const dt = Math.min(0.035, Math.max(0.004, (now - lastNow) / 1000));
       lastNow = now;
       curVy += GRAVITY * dt;
@@ -933,22 +1004,22 @@
       x += curVx * dt;
       y += curVy * dt;
 
-      if (!fallFaceSent && curVy > 220) {
+      if (!fallFaceSent && curVy > 260) {
         fallFaceSent = true;
         send('roamFall', 'fall');
-        send('say', 'Whoa!!', 1.1);
+        if (Math.random() < 0.65) send('say', 'Whoa!!', 1.1);
       }
 
-      if (x < 4) {
-        x = 4;
+      if (x < -padX + 4) {
+        x = -padX + 4;
         curVx = Math.abs(curVx) * 0.45;
-      } else if (x > window.innerWidth - SIZE - 4) {
-        x = window.innerWidth - SIZE - 4;
+      } else if (x > window.innerWidth - FRAME_W + padX - 4) {
+        x = window.innerWidth - FRAME_W + padX - 4;
         curVx = -Math.abs(curVx) * 0.45;
       }
 
-      const centerX = x + SIZE / 2;
-      const feetY = y + BOX_H - FOOT_OFFSET;
+      const centerX = x + FRAME_W / 2;
+      const feetY = y + FRAME_H - FOOT_OFFSET;
 
       // Catch ANY visible DOM ledge right underneath Mossy's descending feet!
       let landedEl = null;
@@ -968,14 +1039,14 @@
         const r = landedEl.getBoundingClientRect();
         currentPerch = landedEl;
         perchRatioX = clamp((centerX - r.left) / Math.max(1, r.width), 0.14, 0.86);
-        applyPos(x, r.top - BOX_H + FOOT_OFFSET);
+        applyPos(x, r.top - FRAME_H + FOOT_OFFSET);
         mode = 'idle';
         send('roamJump', { phase: 'land', duration: 0.28, flip: false });
         send('roamFall', curVy > 340 ? 'afterFall' : 'none');
         send('face', 0);
         syncEnvironmentLight(landedEl, perchRatioX);
-        send('say', curVy > 340 ? 'Oof! Safe!' : 'Safe landing!', 1.5);
-        window.setTimeout(() => maybeChameleonHide(landedEl), 900);
+        if (curVy > 380) send('say', 'Oof! Safe!', 1.4);
+        window.setTimeout(() => maybeChameleonHide(landedEl), 1800);
         return;
       }
 
@@ -987,7 +1058,7 @@
         send('roamFall', curVy > 340 ? 'afterFall' : 'none');
         send('face', 0);
         syncEnvironmentLight(document.body, clamp(centerX / Math.max(1, window.innerWidth), 0, 1));
-        send('say', curVy > 340 ? 'Oof! Bumpy!' : 'Boing! Floor!', 1.5);
+        if (curVy > 380) send('say', 'Oof! Bumpy!', 1.4);
         return;
       }
 
@@ -1029,7 +1100,7 @@
       dragLastT = now;
       applyPos(nextX, nextY, true);
       // Sample background live under cursor while dragging freely!
-      const under = document.elementsFromPoint(clamp(curX + SIZE / 2, 1, window.innerWidth - 1), clamp(curY + BOX_H / 2, 1, window.innerHeight - 1))
+      const under = document.elementsFromPoint(clamp(curX + FRAME_W / 2, 1, window.innerWidth - 1), clamp(curY + FRAME_H / 2, 1, window.innerHeight - 1))
         .find((el) => el !== iframe);
       if (under) syncEnvironmentLight(under, 0.5);
     } else if (msg.mossyEvent === 'dragEnd' && mode === 'drag') {
@@ -1039,6 +1110,22 @@
       if (mode === 'hide' || hideState) {
         popOutFromHide('Eek! Caught me!');
       }
+    } else if (msg.mossyEvent === 'speech') {
+      if (mode === 'hide' || hideState) return;
+      if (!msg.text) {
+        hidePeekBubble();
+        return;
+      }
+      bubbleAnchorOverride = null;
+      bubbleOffsetX = msg.offsetX || 0;
+      bubbleOffsetY = msg.offsetY || 0;
+      bubbleTiltDeg = msg.tiltDeg || 0;
+      bubbleScale = msg.scale || 1;
+      peekBubble.textContent = msg.text;
+      syncBubblePos();
+      peekBubble.style.opacity = '1';
+      clearTimeout(peekBubbleTimer);
+      peekBubbleTimer = window.setTimeout(hidePeekBubble, 2400);
     }
   });
 
@@ -1070,17 +1157,16 @@
       return;
     }
 
-    // 22% chance: hide behind the card peeking out with tilted head & gripping hands!
-    if (currentPerch && Math.random() < 0.24) {
-      const sides = ['top', 'left', 'right'];
-      const side = sides[Math.floor(Math.random() * sides.length)];
-      hideBehind(currentPerch, side, side === 'top' ? 0.5 : 0.42, chameleonEnabled);
+    // 20% chance: hide behind the card choosing only a side with real open clearance!
+    if (currentPerch && Math.random() < 0.20) {
+      const side = choosePeekSide(currentPerch);
+      hideBehind(currentPerch, side, side === 'top' ? 0.5 : 0.44, chameleonEnabled);
       return;
     }
 
-    // 18% chance: hide right here like a chameleon!
-    if (chameleonEnabled && currentPerch && Math.random() < 0.22) {
-      blendIntoSurface(currentPerch);
+    // 14% chance: hide right here like a chameleon!
+    if (chameleonEnabled && currentPerch && Math.random() < 0.14) {
+      blendIntoSurface(currentPerch, '');
       return;
     }
 
@@ -1088,8 +1174,8 @@
     const candidates = getVisiblePerches();
     if (candidates.length === 0) return;
     const pool = candidates.length > 1 ? candidates.filter((c) => c !== currentPerch) : candidates;
-    const myCx = curX + SIZE / 2;
-    const myCy = curY + BOX_H - FOOT_OFFSET;
+    const myCx = curX + FRAME_W / 2;
+    const myCy = curY + FRAME_H - FOOT_OFFSET;
     pool.sort((a, b) => {
       const ra = a.getBoundingClientRect();
       const rb = b.getBoundingClientRect();
@@ -1131,23 +1217,78 @@
   const scheduleNext = () => {
     clearTimeout(autoTimer);
     if (paused || destroyed || reducedMotion) return;
+    const calmJitter = Math.round(Math.random() * 4500);
     autoTimer = window.setTimeout(() => {
       autonomousTick();
       scheduleNext();
-    }, INTERVAL_MS);
+    }, INTERVAL_MS + calmJitter);
+  };
+
+  // Walk calmly along the bottom floor to find the nearest climbable card/ledge before climbing!
+  const walkToNearestAndClimb = () => {
+    if (destroyed || mode !== 'idle' || paused) return;
+    const perches = getVisiblePerches();
+    if (perches.length === 0) {
+      send('wave');
+      scheduleNext();
+      return;
+    }
+    const myCx = curX + FRAME_W / 2;
+    // Choose the lowest (closest to floor) visible ledge rather than flying straight to the top heading!
+    const lowest = perches
+      .slice()
+      .sort((a, b) => {
+        const ra = a.getBoundingClientRect();
+        const rb = b.getBoundingClientRect();
+        const scoreA = -ra.top * 2 + Math.abs(ra.left + ra.width * 0.5 - myCx) * 0.35;
+        const scoreB = -rb.top * 2 + Math.abs(rb.left + rb.width * 0.5 - myCx) * 0.35;
+        return scoreA - scoreB;
+      })[0];
+    const r = lowest.getBoundingClientRect();
+    const targetX = clamp(r.left + r.width * 0.5 - FRAME_W / 2, -((FRAME_W - SIZE) / 2) + 8, window.innerWidth - FRAME_W + ((FRAME_W - SIZE) / 2) - 8);
+    const startX = curX;
+    const floorY = window.innerHeight - FRAME_H + FOOT_OFFSET - 10;
+    const dist = Math.abs(targetX - startX);
+    if (dist < 24 || reducedMotion) {
+      grabAndClimb(lowest, null, 0.5);
+      scheduleNext();
+      return;
+    }
+    mode = 'walk';
+    const dur = Math.max(0.9, dist / WALK_SPEED);
+    const t0 = performance.now();
+    send('face', targetX >= startX ? 1 : -1);
+    send('roamWalk', true);
+    const step = () => {
+      if (destroyed || mode !== 'walk') return;
+      const t = Math.min(1, (performance.now() - t0) / 1000 / dur);
+      applyPos(startX + (targetX - startX) * cruiseEase(t, dist), floorY);
+      if (t < 1) {
+        animRaf = requestAnimationFrame(step);
+      } else {
+        send('roamWalk', false);
+        send('face', 0);
+        mode = 'idle';
+        // Brief curious pause looking up at the ledge before climbing onto it!
+        window.setTimeout(() => {
+          if (!destroyed && mode === 'idle' && !paused) grabAndClimb(lowest, null, 0.5);
+          scheduleNext();
+        }, 620);
+      }
+    };
+    animRaf = requestAnimationFrame(step);
   };
 
   iframe.addEventListener('load', () => {
     window.setTimeout(() => {
       if (destroyed) return;
       if (!isMobile()) {
-        const first = getVisiblePerches()[0];
-        if (first) goTo(first, 'wave', 'Drag me anywhere or watch me roam!');
+        walkToNearestAndClimb();
       } else {
         send('wave');
+        scheduleNext();
       }
-      scheduleNext();
-    }, 1500);
+    }, 2600);
   });
 
   window.MossyRoamer = {

@@ -652,28 +652,30 @@ export class AnimationStateMachine {
       target.handCurlL = 0.62;
       target.handCurlR = 0.62;
     } else if (peek === 'left' || peek === 'right') {
-      const s = peek === 'left' ? -1 : 1;
-      // Dramatic sideways corner peek: tilted head, orange tuft, fur halo, wide eye & gripping hand leaning OUT while legs tuck inward!
+      // Three.js right-handed +Z faces viewer: +rotation.z tilts head LEFT (-X), -rotation.z tilts head RIGHT (+X)!
+      const s = peek === 'left' ? 1 : -1;
       target.crouch = 0.02;
-      target.leanZ = s * 0.24;
-      target.headTiltZ = s * 0.56 + Math.sin(T * 1.65) * 0.05;
-      target.twistY = s * 0.16;
-      target.browLift = 0.34 + Math.sin(T * 2.3) * 0.04;
+      target.leanZ = s * 0.22;
+      target.headTiltZ = s * 0.34 + Math.sin(T * 1.65) * 0.04;
+      target.twistY = -s * 0.14;
+      target.browLift = 0.30 + Math.sin(T * 2.3) * 0.04;
       target.browAngle = 0.06;
       target.pupilScale = 1.22;
-      target.lidUpper = -0.08;
+      target.lidUpper = -0.06;
       target.lidLower = 0.06;
-      target.mouthOpen = 0.16;
+      target.mouthOpen = 0.14;
       target.mouthSmile = 0.94;
-      // Hand on the card's vertical side edge grips the corner clearly right beside Mossy's cheek/eye!
+      // Inner hand grips the vertical card border cleanly; outer free hand tucks neatly behind belly (zero floating hand!)
       if (peek === 'left') {
-        target.handTargetR = [0.78, 0.38 + Math.sin(T * 2.0) * 0.02, 0.96];
+        target.handTargetR = [0.64, 0.26 + Math.sin(T * 2.0) * 0.015, 0.98];
         target.handCurlR = 0.62;
-        target.handTargetL = [-0.95, -0.58, 0.38];
+        target.handTargetL = [-0.28, -0.78, -0.22];
+        target.handCurlL = 0.92;
       } else {
-        target.handTargetL = [-0.78, 0.38 + Math.sin(T * 2.0) * 0.02, 0.96];
+        target.handTargetL = [-0.64, 0.26 + Math.sin(T * 2.0) * 0.015, 0.98];
         target.handCurlL = 0.62;
-        target.handTargetR = [0.95, -0.58, 0.38];
+        target.handTargetR = [0.28, -0.78, -0.22];
+        target.handCurlR = 0.92;
       }
     }
 

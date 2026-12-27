@@ -36,7 +36,7 @@ export const Hud: React.FC<HudProps> = ({
     : Math.max(150, Math.min(window.innerWidth - 260, hud.speechScreenX));
   const clampedY = hud.isWidget
     ? Math.max(48, Math.min(window.innerHeight - 28, hud.speechScreenY))
-    : Math.max(76, Math.min(window.innerHeight - 140, hud.speechScreenY));
+    : Math.max(96, Math.min(window.innerHeight - 140, hud.speechScreenY));
 
   return (
     <>
@@ -107,20 +107,20 @@ export const Hud: React.FC<HudProps> = ({
         </header>
       )}
 
-      {hud.speech && (
+      {hud.speech && !hud.isHostBubble && (
         <div
           className={isCompactWidget ? 'mossy-bubble mossy-bubble--compact' : 'mossy-bubble'}
           role="status"
           style={
             isCompactWidget
               ? {
-                  top: '4px',
-                  transform: `rotate(${(hud.speechTiltDeg ?? 0).toFixed(1)}deg)`,
+                  top: `${Math.max(4, Math.min(window.innerHeight - 36, hud.speechScreenY))}px`,
+                  transform: `rotate(${(hud.speechTiltDeg ?? 0).toFixed(1)}deg) scale(${(hud.speechScale ?? 1).toFixed(2)})`,
                 }
               : {
                   left: `${clampedX}px`,
                   top: `${clampedY}px`,
-                  transform: `translate(-50%, -100%) rotate(${(hud.speechTiltDeg ?? 0).toFixed(1)}deg)`,
+                  transform: `translate(-50%, -100%) rotate(${(hud.speechTiltDeg ?? 0).toFixed(1)}deg) scale(${(hud.speechScale ?? 1).toFixed(2)})`,
                 }
           }
         >

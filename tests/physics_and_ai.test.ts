@@ -327,14 +327,22 @@ describe('JumpPhysics', () => {
     const wincePose = evalMany({ fallMood: 'afterFall', afterFallProgress: 0.12 });
     const hangPose = evalMany({ grabState: 'hang' });
     const climbPose = evalMany({ grabState: 'climb' });
-    const peekTilt = evalMany({ peekBehind: 'right' });
+    const peekRight = evalMany({ peekBehind: 'right' });
+    const peekLeft = evalMany({ peekBehind: 'left' });
 
     expect(fallPose.mouthRound).toBeGreaterThan(0.55);
     expect(fallPose.browLift).toBeGreaterThan(0.35);
     expect(wincePose.lidUpper).toBeGreaterThan(0.75);
     expect(hangPose.handTargetL[1]).toBeGreaterThan(0.7);
     expect(climbPose.browAngle).toBeLessThan(0);
-    expect(peekTilt.headTiltZ).toBeGreaterThan(0.30);
+    // Right peek tilts head toward +X (-rotation.z) and grips card edge on left (-X)
+    expect(peekRight.headTiltZ).toBeLessThan(-0.22);
+    expect(peekRight.handTargetL[1]).toBeGreaterThan(0.15);
+    expect(peekRight.handTargetR[1]).toBeLessThan(-0.5);
+    // Left peek tilts head toward -X (+rotation.z) and grips card edge on right (+X)
+    expect(peekLeft.headTiltZ).toBeGreaterThan(0.22);
+    expect(peekLeft.handTargetR[1]).toBeGreaterThan(0.15);
+    expect(peekLeft.handTargetL[1]).toBeLessThan(-0.5);
   });
 });
 

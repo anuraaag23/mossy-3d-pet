@@ -245,6 +245,8 @@ export class MossyEngine {
   private resizeObserver: ResizeObserver;
   private disposed = false;
   private readonly isWidget: boolean;
+  private readonly hostBubble: boolean;
+  private lastHostSpeech = '';
   private roamFacing: -1 | 0 | 1 | 2 = 0; // 2 = turned around showing back (climbing text/cards)
   private roamWalking = false;
   private roamPeek: 'none' | 'top' | 'left' | 'right' = 'none';
@@ -284,6 +286,7 @@ export class MossyEngine {
     };
     const embed = parseEmbedConfig(window.location.search, window.location.hash);
     this.isWidget = embed.isWidget;
+    this.hostBubble = Boolean(embed.hostBubble && this.isWidget);
     this.initialGreetOverride = embed.greet;
     if (this.isWidget) {
       document.documentElement.dataset['widget'] = 'true';
@@ -333,6 +336,10 @@ export class MossyEngine {
     }
 
     this.studio = createStudioScene(this.renderer, preset.shadowSize);
+    if (this.isWidget) {
+      // Disable distance fog in transparent widget mode so larger unclipped camera padding never washes Mossy pale
+      this.studio.scene.fog = null;
+    }
     this.sound = new SoundEngine(this.settings.audio);
     this.skinPbr = createSkinPbrMaps();
     const palette = FUR_PALETTES[this.furColor];
@@ -2596,7 +2603,8 @@ export class MossyEngine {
         this.startAction(decision.action, decision.duration);
         if (decision.action === 'yawn') this.sound.playYawn();
         if (decision.action === 'sing') this.sound.playSing();
-        if (decision.line) this.say(decision.line, 2.0);
+        // Keep Mossy calm and not constantly wearing a text bubble — speak only ~32% of autonomous thoughts
+        if (decision.line && Math.random() < 0.32) this.say(decision.line, 1.8);
       }
     }
 
@@ -3230,13 +3238,13 @@ export class MossyEngine {
         f.vel.set(0, 0, 0);
         const other = this.feet[1 - idx]!;
         if (this.roamPeek === 'left' || this.roamPeek === 'right') {
-          // Tuck both legs strictly inward toward the hidden card side so zero feet dangle out during side peek!
+          // Tuck BOTH legs deeply behind the card's vertical edge so zero legs peek out and no horizontal bottom cut is needed!
           f.step = null;
           const hideSide = this.roamPeek === 'left' ? 1 : -1;
           f.pos.set(
-            this.pos.x + Math.cos(this.faceYaw) * (hideSide * 0.42 + f.side * 0.14),
-            ankleY,
-            this.pos.z - Math.sin(this.faceYaw) * (hideSide * 0.42 + f.side * 0.14) - 0.10,
+            this.pos.x + Math.cos(this.faceYaw) * (hideSide * 0.68 + f.side * 0.08),
+            ankleY + 0.14,
+            this.pos.z - Math.sin(this.faceYaw) * (hideSide * 0.68 + f.side * 0.08) - 0.18,
           );
           f.yaw = this.faceYaw;
         } else if (this.roamGrab === 'hang') {
@@ -3507,25 +3515,74 @@ export class MossyEngine {
     this.hudTimer -= dt;
     if (this.hudTimer <= 0) {
       this.hudTimer = 0.066;
-      const flipSwingX = this.lastFlipAngle !== 0 ? Math.sin(this.lastFlipAngle) * 26 : 0;
-      const flipBobY = this.lastFlipAngle !== 0 ? (1 - Math.cos(this.lastFlipAngle)) * 18 : 0;
-      const bubbleTiltDeg =
-        this.lastFlipAngle !== 0
-          ? Math.sin(this.lastFlipAngle) * 16
-          : this.roamPeek === 'left'
-            ? -11
-            : this.roamPeek === 'right'
-              ? 11
-              : clamp(this.softBody.tiltZ.value * 28, -9, 9);
+      const speechText = this.simTime < this.speechUntil ? this.speech : null;
+      const flipSin = Math.sin(this.lastFlipAngle);
+      const flipCos = Math.cos(this.lastFlipAngle);
+      const isFlippingNow = Math.abs(this.lastFlipAngle) > 0.02;
+      const jp = this.jumpPhysics.activePhase;
+      const jumpLiftY = this.hostBubble
+        ? isFlippingNow
+          ? -Math.abs(Math.sin(this.lastFlipAngle * 0.5)) * 42
+          : jp === 'rise'
+            ? -24
+            : jp === 'apex'
+              ? -36
+              : jp === 'fall'
+                ? -16
+                : jp === 'recover'
+                  ? 8
+                  : 0
+        : isFlippingNow
+          ? -14
+          : jp === 'rise'
+            ? -12
+            : jp === 'apex'
+              ? -18
+              : jp === 'recover'
+                ? 8
+                : 0;
+      const flipSwingX = isFlippingNow ? flipSin * (this.hostBubble ? 42 : 96) : 0;
+      const bubbleScale = isFlippingNow ? 1.04 + Math.abs(Math.sin(this.lastFlipAngle * 0.5)) * 0.1 : jp === 'apex' ? 1.08 : jp === 'recover' ? 0.94 : 1.0;
+      // Rotate upside-down with Mossy on backflips; tilt playfully on corner peeks & leans
+      const bubbleTiltDeg = isFlippingNow
+        ? (this.lastFlipAngle * 180) / Math.PI
+        : this.roamPeek === 'left'
+          ? -10
+          : this.roamPeek === 'right'
+            ? 10
+            : clamp(this.softBody.tiltZ.value * 24, -8, 8);
       const bubbleAnchor = this.projectToScreen(new THREE.Vector3(this.pos.x, this.pos.y + 1.88, this.pos.z));
+      const bubbleYOffset = this.hostBubble && isFlippingNow ? (1 - flipCos) * -8 + jumpLiftY : jumpLiftY + (isFlippingNow ? Math.abs(1 - flipCos) * 24 : 0);
+
+      if (this.hostBubble && window.parent !== window) {
+        const key = speechText ? `${speechText}|${Math.round(flipSwingX)}|${Math.round(bubbleYOffset)}|${Math.round(bubbleTiltDeg)}` : '';
+        if (key !== this.lastHostSpeech) {
+          this.lastHostSpeech = key;
+          window.parent.postMessage(
+            {
+              mossyEvent: 'speech',
+              text: speechText,
+              offsetX: flipSwingX,
+              offsetY: bubbleYOffset,
+              tiltDeg: bubbleTiltDeg,
+              scale: bubbleScale,
+              flipAngle: this.lastFlipAngle,
+            },
+            '*',
+          );
+        }
+      }
+
       this.callbacks.onHud({
         mood: computeMoodLabel(this.act, this.needs),
         action: this.act,
         needs: { ...this.needs },
-        speech: this.simTime < this.speechUntil ? this.speech : null,
+        speech: speechText,
         speechScreenX: bubbleAnchor.x + flipSwingX,
-        speechScreenY: bubbleAnchor.y + flipBobY,
+        speechScreenY: bubbleAnchor.y + bubbleYOffset,
         speechTiltDeg: bubbleTiltDeg,
+        speechScale: bubbleScale,
+        isHostBubble: this.hostBubble,
         furColor: this.furColor,
         skinTone: this.skinTone,
         outfit: this.outfit,
