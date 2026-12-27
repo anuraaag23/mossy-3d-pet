@@ -161,6 +161,7 @@ export interface HudSnapshot {
   speech: string | null;
   speechScreenX: number;
   speechScreenY: number;
+  speechTiltDeg?: number;
   furColor: FurColorName;
   skinTone: SkinToneName;
   outfit: OutfitId;

@@ -113,8 +113,15 @@ export const Hud: React.FC<HudProps> = ({
           role="status"
           style={
             isCompactWidget
-              ? { top: '4px' }
-              : { left: `${clampedX}px`, top: `${clampedY}px` }
+              ? {
+                  top: '4px',
+                  transform: `rotate(${(hud.speechTiltDeg ?? 0).toFixed(1)}deg)`,
+                }
+              : {
+                  left: `${clampedX}px`,
+                  top: `${clampedY}px`,
+                  transform: `translate(-50%, -100%) rotate(${(hud.speechTiltDeg ?? 0).toFixed(1)}deg)`,
+                }
           }
         >
           {hud.speech}

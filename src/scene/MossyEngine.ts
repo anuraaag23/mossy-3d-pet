@@ -248,6 +248,11 @@ export class MossyEngine {
   private roamFacing: -1 | 0 | 1 = 0;
   private roamWalking = false;
   private roamPeek: 'none' | 'top' | 'left' | 'right' = 'none';
+  private roamGrab: 'none' | 'hang' | 'climb' = 'none';
+  private roamFallMood: 'none' | 'fall' | 'afterFall' = 'none';
+  private afterFallTimer = 0;
+  private afterFallDuration = 0.9;
+  private lastFlipAngle = 0;
   private roamDragging = false;
   private roamDragTilt = 0;
   private roamDragLastSX = 0;
@@ -2204,6 +2209,8 @@ export class MossyEngine {
         | 'roamRun'
         | 'roamJump'
         | 'roamPeek'
+        | 'roamGrab'
+        | 'roamFall'
         | 'setCustomColor'
         | 'envLight'
         | 'hide'
@@ -2222,8 +2229,34 @@ export class MossyEngine {
         this.roamPeek = p;
         if (p !== 'none') {
           this.roamWalking = false;
+          this.roamGrab = 'none';
           this.running = false;
           this.startAction('idle', 0);
+        }
+      }
+      return;
+    }
+    if (cmd === 'roamGrab') {
+      const g = data.arg;
+      if (g === 'hang' || g === 'climb' || g === 'none') {
+        this.roamGrab = g;
+        if (g !== 'none') {
+          this.roamPeek = 'none';
+          this.roamWalking = false;
+          this.running = false;
+          this.roamFallMood = 'none';
+          this.startAction('idle', 0);
+        }
+      }
+      return;
+    }
+    if (cmd === 'roamFall') {
+      const f = data.arg;
+      if (f === 'fall' || f === 'afterFall' || f === 'none') {
+        this.roamFallMood = f;
+        if (f === 'afterFall') {
+          this.afterFallTimer = this.afterFallDuration;
+          this.softBody.addSquashVelocity(-9.0);
         }
       }
       return;
@@ -2606,6 +2639,10 @@ export class MossyEngine {
           this.swayVel.y -= clamp(jRes.impactSpeed * 1.65, 3.0, 15.0);
           this.spawnLandingPuffs(this.pos, jRes.impactSpeed);
           this.sound.playLandThump(clamp(jRes.impactSpeed / 6.5, 0.4, 1.45));
+          if (jRes.impactSpeed > 4.6 && !jRes.flipCompleted) {
+            this.afterFallTimer = this.afterFallDuration;
+            this.say(pick(['Oof! Safe!', 'Whoa, bumpy!', 'Hehe, I am okay!']), 1.6);
+          }
         }
         if (jRes.flipCompleted) {
           this.confettiFx.emitBurst(this.pos, 34, 0.78);
@@ -2631,6 +2668,24 @@ export class MossyEngine {
       isWalking = true;
     }
 
+    // Advance post-fall recovery wince/headshake timer (shared by big 3D pet AND small roamer!)
+    if (this.afterFallTimer > 0) {
+      this.afterFallTimer = Math.max(0, this.afterFallTimer - dt);
+      if (this.afterFallTimer === 0 && this.roamFallMood === 'afterFall') {
+        this.roamFallMood = 'none';
+      }
+    }
+    const autoFallMood: 'none' | 'fall' | 'afterFall' =
+      this.afterFallTimer > 0
+        ? 'afterFall'
+        : this.roamFallMood !== 'none'
+          ? this.roamFallMood
+          : !carrying && this.vel.y < -3.6 && this.act !== 'jump'
+            ? 'fall'
+            : 'none';
+    const afterFallProgress =
+      this.afterFallTimer > 0 ? 1 - this.afterFallTimer / this.afterFallDuration : 0;
+
     // Evaluate blended animation pose
     const pose = this.anim.evaluate({
       action: this.act,
@@ -2648,6 +2703,9 @@ export class MossyEngine {
       jumpProgress: this.jumpPhysics.phaseProgress,
       verticalVel: this.vel.y,
       peekBehind: this.roamPeek,
+      grabState: this.roamGrab,
+      fallMood: autoFallMood,
+      afterFallProgress,
       needs: this.needs,
       dt,
     });
@@ -2822,6 +2880,7 @@ export class MossyEngine {
     this.rig.position.y = sq * 0.36;
     const flipping = this.jumpPhysics.flipActive && (this.pos.y > 0.02 || this.jumpPhysics.activePhase === 'rise' || this.jumpPhysics.activePhase === 'apex' || this.jumpPhysics.activePhase === 'fall');
     const flipAngle = flipping ? this.jumpPhysics.flipAngle(this.flipDirection) : 0;
+    this.lastFlipAngle = flipAngle;
     this.rig.rotation.set(pose.headNod * 0.55 - this.gazeY * 0.08 + flipAngle, this.gazeX * 0.16, pose.headTiltZ);
 
     // Subtle secondary wobble on crown hair tuft
@@ -3317,14 +3376,25 @@ export class MossyEngine {
     this.hudTimer -= dt;
     if (this.hudTimer <= 0) {
       this.hudTimer = 0.066;
+      const flipSwingX = this.lastFlipAngle !== 0 ? Math.sin(this.lastFlipAngle) * 26 : 0;
+      const flipBobY = this.lastFlipAngle !== 0 ? (1 - Math.cos(this.lastFlipAngle)) * 18 : 0;
+      const bubbleTiltDeg =
+        this.lastFlipAngle !== 0
+          ? Math.sin(this.lastFlipAngle) * 16
+          : this.roamPeek === 'left'
+            ? -11
+            : this.roamPeek === 'right'
+              ? 11
+              : clamp(this.softBody.tiltZ.value * 28, -9, 9);
       const bubbleAnchor = this.projectToScreen(new THREE.Vector3(this.pos.x, this.pos.y + 1.88, this.pos.z));
       this.callbacks.onHud({
         mood: computeMoodLabel(this.act, this.needs),
         action: this.act,
         needs: { ...this.needs },
         speech: this.simTime < this.speechUntil ? this.speech : null,
-        speechScreenX: bubbleAnchor.x,
-        speechScreenY: bubbleAnchor.y,
+        speechScreenX: bubbleAnchor.x + flipSwingX,
+        speechScreenY: bubbleAnchor.y + flipBobY,
+        speechTiltDeg: bubbleTiltDeg,
         furColor: this.furColor,
         skinTone: this.skinTone,
         outfit: this.outfit,

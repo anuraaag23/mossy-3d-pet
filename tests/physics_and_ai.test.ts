@@ -303,6 +303,39 @@ describe('JumpPhysics', () => {
     expect(recover.crouch).toBeGreaterThan(0.15);
     expect(carried.mouthRound).toBeGreaterThan(0.5);
   });
+
+  it('produces expressive fall, afterFall wince, hang, climb, and tilted corner peek poses', () => {
+    const sm = new AnimationStateMachine();
+    const needs = defaultNeeds();
+    const evalMany = (patch: Partial<Parameters<AnimationStateMachine['evaluate']>[0]>) => {
+      let pose = sm.evaluate({
+        action: 'idle', time: 1, elapsed: 0.2, duration: 1.0,
+        walking: false, running: false, airborne: false, holding: false, carrying: false,
+        talking: false, windup: false, needs, dt: 0.05, ...patch,
+      });
+      for (let i = 0; i < 20; i++) {
+        pose = sm.evaluate({
+          action: 'idle', time: 1 + i * 0.05, elapsed: 0.2 + i * 0.05, duration: 1.0,
+          walking: false, running: false, airborne: false, holding: false, carrying: false,
+          talking: false, windup: false, needs, dt: 0.05, ...patch,
+        });
+      }
+      return { ...pose, handTargetL: [...pose.handTargetL], handTargetR: [...pose.handTargetR] };
+    };
+
+    const fallPose = evalMany({ fallMood: 'fall', airborne: true });
+    const wincePose = evalMany({ fallMood: 'afterFall', afterFallProgress: 0.12 });
+    const hangPose = evalMany({ grabState: 'hang' });
+    const climbPose = evalMany({ grabState: 'climb' });
+    const peekTilt = evalMany({ peekBehind: 'right' });
+
+    expect(fallPose.mouthRound).toBeGreaterThan(0.55);
+    expect(fallPose.browLift).toBeGreaterThan(0.35);
+    expect(wincePose.lidUpper).toBeGreaterThan(0.75);
+    expect(hangPose.handTargetL[1]).toBeGreaterThan(0.7);
+    expect(climbPose.browAngle).toBeLessThan(0);
+    expect(peekTilt.headTiltZ).toBeGreaterThan(0.30);
+  });
 });
 
 describe('PersonalityAI & storage', () => {

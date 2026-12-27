@@ -114,6 +114,22 @@ export class PersonalityAI {
         }),
       },
       {
+        weight: 0.28 * traits.playful,
+        make: () => ({
+          action: 'wink',
+          duration: 1.5,
+          line: rng() < 0.5 ? pick(['Boop!', 'Play with me!', 'Hehe!']) : undefined,
+        }),
+      },
+      {
+        weight: 0.24 * traits.playful,
+        make: () => ({
+          action: 'giggle',
+          duration: 1.8,
+          line: rng() < 0.45 ? pick(['Teehee!', 'I feel silly!']) : undefined,
+        }),
+      },
+      {
         weight: 0.18 * traits.playful,
         make: () => ({
           action: 'peekaboo',

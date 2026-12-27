@@ -159,6 +159,68 @@
     });
   };
 
+  // Includes small text paragraphs too so Mossy can grab, hang & climb text-by-text!
+  const getClimbableLedges = () => {
+    const raw = Array.from(document.querySelectorAll(`${SELECTOR}, p, [data-mossy-grab]`));
+    const seen = new Set();
+    const minTop = Math.round(SIZE * 0.35);
+    const maxTop = window.innerHeight - 32;
+    return raw.filter((el) => {
+      if (seen.has(el) || el === iframe || el.hasAttribute('data-mossy-skip')) return false;
+      seen.add(el);
+      const r = el.getBoundingClientRect();
+      return (
+        r.width >= 60 &&
+        r.height >= 16 &&
+        r.top >= minTop &&
+        r.top <= maxTop &&
+        r.right > 30 &&
+        r.left < window.innerWidth - 30
+      );
+    });
+  };
+
+  // BFS card-by-card / text-by-text pathfinder (ZERO long-distance automatic flying!)
+  const planRoute = (fromEl, toEl) => {
+    if (!toEl) return [];
+    const ledges = getClimbableLedges();
+    if (!fromEl || fromEl === toEl) return [toEl];
+    const startRect = fromEl.getBoundingClientRect();
+    const sx = startRect.left + startRect.width * 0.5;
+    const sy = startRect.top;
+    const targetRect = toEl.getBoundingClientRect();
+    const directDx = Math.abs(targetRect.left + targetRect.width * 0.5 - sx);
+    const directDy = targetRect.top - sy;
+    if (directDx <= 360 && directDy >= -185 && directDy <= 240) return [toEl];
+
+    const queue = [[fromEl]];
+    const visited = new Set([fromEl]);
+    while (queue.length > 0) {
+      const path = queue.shift();
+      const tail = path[path.length - 1];
+      if (path.length >= 4) continue;
+      const tr = tail.getBoundingClientRect();
+      const tx = tr.left + tr.width * 0.5;
+      const ty = tr.top;
+      for (const cand of ledges) {
+        if (visited.has(cand)) continue;
+        const cr = cand.getBoundingClientRect();
+        const cx = cr.left + cr.width * 0.5;
+        const cy = cr.top;
+        const dx = Math.abs(cx - tx);
+        const dy = cy - ty;
+        if (dx <= 360 && dy >= -205 && dy <= 250) {
+          const nextPath = [...path, cand];
+          if (cand === toEl) return nextPath.slice(1);
+          visited.add(cand);
+          queue.push(nextPath);
+        }
+      }
+    }
+    // Fallback if completely isolated: still cap via midpoint intermediate hop or climb
+    return [toEl];
+  };
+
   // --- Environment Color Sampling & Adaptive Chameleon Mind ---
   const toHex = (r, g, b) =>
     '#' +
@@ -363,6 +425,7 @@
       if (peekBubble.style.opacity === '1') {
         peekBubble.style.left = `${clamp(r.left - 34, 56, window.innerWidth - 56)}px`;
         peekBubble.style.top = `${Math.max(28, y + 26)}px`;
+        peekBubble.style.transform = 'translate(-50%, -100%) rotate(-9deg)';
       }
     } else {
       // Slide LEFT slightly from outside the card so left eye, half-face & gripping hand peek clearly!
@@ -375,6 +438,7 @@
       if (peekBubble.style.opacity === '1') {
         peekBubble.style.left = `${clamp(r.right + 34, 56, window.innerWidth - 56)}px`;
         peekBubble.style.top = `${Math.max(28, y + 26)}px`;
+        peekBubble.style.transform = 'translate(-50%, -100%) rotate(9deg)';
       }
     }
   };
@@ -413,6 +477,12 @@
     const label = side === 'top' ? 'Shh... hiding!' : 'Peekaboo!';
     const ax = side === 'top' ? r.left + r.width * ratio : side === 'left' ? r.left - 34 : r.right + 34;
     const ay = side === 'top' ? r.top - BOX_H * 0.56 : r.top + r.height * ratio - BOX_H * 0.40;
+    peekBubble.style.transform =
+      side === 'left'
+        ? 'translate(-50%, -100%) rotate(-9deg)'
+        : side === 'right'
+          ? 'translate(-50%, -100%) rotate(9deg)'
+          : 'translate(-50%, -100%)';
     showPeekBubble(label, ax, ay);
 
     const t0 = performance.now();
@@ -461,6 +531,95 @@
     animRaf = 0;
     send('roamWalk', false);
     send('roamRun', false);
+    send('roamGrab', 'none');
+    send('roamFall', 'none');
+  };
+
+  /**
+   * Jump up to grab a small text line / card edge -> HANG dangling & swinging ->
+   * CLIMB hand-over-hand onto top -> optionally chain to next ledge!
+   */
+  const grabAndClimb = (target, nextTarget, ratioX = 0.5) => {
+    const el = typeof target === 'string' ? document.querySelector(target) : target;
+    if (!el || destroyed || mode === 'drag') return;
+    stopMotion();
+    if (hideState) clearHideClip();
+    if (camouflaged) reveal();
+
+    const r = el.getBoundingClientRect();
+    const grabX = clamp(r.left + r.width * ratioX - SIZE / 2, 4, window.innerWidth - SIZE - 4);
+    const hangY = clamp(r.top - Math.round(SIZE * 0.22), 4, window.innerHeight - BOX_H - 4);
+    const topY = r.top - BOX_H + FOOT_OFFSET;
+    const startX = curX;
+    const startY = curY;
+
+    mode = 'hang';
+    currentPerch = el;
+    perchRatioX = ratioX;
+    send('face', grabX >= startX ? 1 : -1);
+    send('roamJump', { phase: 'rise', duration: 0.3, flip: false });
+    send('say', 'Up I go!', 1.4);
+
+    const t0 = performance.now();
+    const JUMP_DUR = 0.34;
+    const HANG_DUR = 0.68;
+    const CLIMB_DUR = Math.max(0.55, Math.abs(hangY - topY) / 78);
+    let stage = 'jumpToEdge';
+
+    const step = (now) => {
+      if (destroyed || (mode !== 'hang' && mode !== 'climb')) return;
+      const elapsed = (now - t0) / 1000;
+
+      if (elapsed < JUMP_DUR) {
+        const u = elapsed / JUMP_DUR;
+        const arc = Math.sin(u * Math.PI) * 32;
+        applyPos(startX + (grabX - startX) * u, startY + (hangY - startY) * u - arc, true);
+        animRaf = requestAnimationFrame(step);
+        return;
+      }
+
+      if (elapsed < JUMP_DUR + HANG_DUR) {
+        if (stage !== 'hang') {
+          stage = 'hang';
+          send('face', 0);
+          send('roamJump', { phase: 'idle', duration: 0.1, flip: false });
+          send('roamGrab', 'hang');
+          send('say', 'Hang on...!', 1.2);
+        }
+        const ht = (elapsed - JUMP_DUR) / HANG_DUR;
+        const swayX = Math.sin(ht * Math.PI * 2.5) * 6 * (1 - ht * 0.3);
+        applyPos(grabX + swayX, hangY + Math.abs(Math.sin(ht * Math.PI * 2.5)) * 2, true);
+        animRaf = requestAnimationFrame(step);
+        return;
+      }
+
+      const ct = Math.min(1, (elapsed - JUMP_DUR - HANG_DUR) / CLIMB_DUR);
+      if (stage !== 'climb') {
+        stage = 'climb';
+        mode = 'climb';
+        send('roamGrab', 'climb');
+        send('say', 'Hup... hup!', 1.2);
+      }
+      const ease = cruiseEase(ct, Math.abs(hangY - topY));
+      const wiggle = Math.sin(ct * Math.PI * 4) * 3 * (1 - ct);
+      applyPos(grabX + wiggle, hangY + (topY - hangY) * ease, true);
+
+      if (ct < 1) {
+        animRaf = requestAnimationFrame(step);
+      } else {
+        send('roamGrab', 'none');
+        send('roamJump', { phase: 'land', duration: 0.24, flip: false });
+        mode = 'idle';
+        syncEnvironmentLight(el, ratioX);
+        send('say', 'Made it!', 1.5);
+        if (nextTarget) {
+          window.setTimeout(() => {
+            if (!destroyed && mode === 'idle') goTo(nextTarget, 'wave');
+          }, 420);
+        }
+      }
+    };
+    animRaf = requestAnimationFrame(step);
   };
 
   // Smooth linear cruise speed with brief soft accel/decel ramps (zero mid-walk speed spike!)
@@ -611,46 +770,75 @@
     animRaf = requestAnimationFrame(step);
   };
 
-  /** Smart locomotion: WALKS on the same ledge; walks to edge -> JUMPS across gaps/levels! */
-  const goTo = (target, landingAction, sayLine) => {
+  /** Card-by-card / text-by-text smart locomotion (ZERO direct long-distance flying!). */
+  const goTo = (target, landingAction, sayLine, _routeQueue = null) => {
     if (destroyed || mode === 'drag') return;
     const el = typeof target === 'string' ? document.querySelector(target) : target;
     if (!el) return;
 
-    const targetRatioX =
-      el.tagName === 'H1' || el.tagName === 'H2'
-        ? 0.5 + (Math.random() - 0.5) * 0.48
-        : 0.22 + Math.random() * 0.56;
-    const dest = getPerchCoords(el, targetRatioX);
-    const sameSurface =
-      el === currentPerch ||
-      (Math.abs(dest.y - curY) <= 18 && Math.abs(dest.x - curX) <= 180);
+    const queue = _routeQueue ?? planRoute(currentPerch, el);
+    const nextEl = queue[0] || el;
+    const remaining = queue.slice(1);
+    const isFinal = remaining.length === 0;
+    const stepAction = isFinal ? landingAction : undefined;
+    const stepSay = isFinal ? sayLine : undefined;
 
-    if (reducedMotion || (sameSurface && landingAction !== 'backflip')) {
-      walkAlongSurface(el, targetRatioX, WALK_SPEED, () => {
-        const act = landingAction ? pickLandingAction(landingAction) : undefined;
-        if (act) send(act);
-        const customSay = sayLine || el.getAttribute('data-mossy-say');
-        if (customSay) send('say', customSay);
-        else maybeChameleonHide(el);
+    const finishOrNext = () => {
+      if (!isFinal && !destroyed && mode === 'idle') {
+        window.setTimeout(() => {
+          if (!destroyed && mode === 'idle') goTo(el, landingAction, sayLine, remaining);
+        }, 180);
+      }
+    };
+
+    const targetRatioX =
+      nextEl.tagName === 'H1' || nextEl.tagName === 'H2'
+        ? 0.5 + (Math.random() - 0.5) * 0.44
+        : 0.24 + Math.random() * 0.52;
+    const dest = getPerchCoords(nextEl, targetRatioX);
+    const dy = dest.y - curY;
+    const sameSurface =
+      nextEl === currentPerch ||
+      (Math.abs(dy) <= 18 && Math.abs(dest.x - curX) <= 180);
+
+    if (reducedMotion || (sameSurface && stepAction !== 'backflip')) {
+      walkAlongSurface(nextEl, targetRatioX, WALK_SPEED, () => {
+        if (stepAction) send(pickLandingAction(stepAction));
+        if (stepSay) send('say', stepSay);
+        else if (isFinal && nextEl.getAttribute('data-mossy-say')) send('say', nextEl.getAttribute('data-mossy-say'));
+        else if (isFinal) maybeChameleonHide(nextEl);
+        finishOrNext();
       });
       return;
     }
 
-    // Different ledge: first walk at realistic pace to the nearest edge facing target, THEN jump!
-    if (currentPerch && currentPerch !== el) {
+    // Tall upward climb onto a higher card or text line -> GRAB, HANG, CLIMB hand-over-hand!
+    if (dy < -95 && stepAction !== 'backflip') {
+      grabAndClimb(nextEl, isFinal ? null : el, targetRatioX);
+      return;
+    }
+
+    // Different ledge: first walk at realistic pace to the nearest edge facing nextEl, THEN hop!
+    const hopNext = () => {
+      if (isFinal) {
+        launchJumpTo(nextEl, targetRatioX, stepAction, stepSay);
+      } else {
+        launchJumpTo(nextEl, targetRatioX);
+        window.setTimeout(finishOrNext, 980);
+      }
+    };
+
+    if (currentPerch && currentPerch !== nextEl) {
       const rCur = currentPerch.getBoundingClientRect();
       const goingRight = dest.cx > curX + SIZE / 2;
       const edgeRatio = goingRight ? 0.86 : 0.14;
       const edgeX = rCur.left + rCur.width * edgeRatio - SIZE / 2;
       if (Math.abs(edgeX - curX) > 26 && Math.abs(rCur.top - (curY + BOX_H - FOOT_OFFSET)) < 24) {
-        walkAlongSurface(currentPerch, edgeRatio, WALK_EDGE_SPEED, () => {
-          launchJumpTo(el, targetRatioX, landingAction, sayLine);
-        });
+        walkAlongSurface(currentPerch, edgeRatio, WALK_EDGE_SPEED, hopNext);
         return;
       }
     }
-    launchJumpTo(el, targetRatioX, landingAction, sayLine);
+    hopNext();
   };
 
   // --- Free 2D Viewport Drag + Throw Gravity Drop onto Nearest Ledge Underneath! ---
@@ -665,6 +853,7 @@
     const floorY = window.innerHeight - BOX_H - 6;
     let prevFeetY = y + BOX_H - FOOT_OFFSET;
     let lastNow = performance.now();
+    let fallFaceSent = false;
     send('roamJump', { phase: curVy < 0 ? 'rise' : 'fall', duration: 0.35, flip: false });
 
     const step = (now) => {
@@ -675,6 +864,12 @@
       curVx *= Math.pow(0.28, dt);
       x += curVx * dt;
       y += curVy * dt;
+
+      if (!fallFaceSent && curVy > 220) {
+        fallFaceSent = true;
+        send('roamFall', 'fall');
+        send('say', 'Whoa!!', 1.1);
+      }
 
       if (x < 4) {
         x = 4;
@@ -708,10 +903,11 @@
         applyPos(x, r.top - BOX_H + FOOT_OFFSET);
         mode = 'idle';
         send('roamJump', { phase: 'land', duration: 0.28, flip: false });
+        send('roamFall', curVy > 340 ? 'afterFall' : 'none');
         send('face', 0);
         syncEnvironmentLight(landedEl, perchRatioX);
-        send('say', 'Safe landing!', 1.5);
-        window.setTimeout(() => maybeChameleonHide(landedEl), 600);
+        send('say', curVy > 340 ? 'Oof! Safe!' : 'Safe landing!', 1.5);
+        window.setTimeout(() => maybeChameleonHide(landedEl), 900);
         return;
       }
 
@@ -720,9 +916,10 @@
         applyPos(x, floorY);
         mode = 'idle';
         send('roamJump', { phase: 'land', duration: 0.28, flip: false });
+        send('roamFall', curVy > 340 ? 'afterFall' : 'none');
         send('face', 0);
         syncEnvironmentLight(document.body, clamp(centerX / Math.max(1, window.innerWidth), 0, 1));
-        send('say', 'Boing! Floor!', 1.4);
+        send('say', curVy > 340 ? 'Oof! Bumpy!' : 'Boing! Floor!', 1.5);
         return;
       }
 
@@ -790,7 +987,18 @@
       }
     }
 
-    // 22% chance: hide behind the card peeking out with gripping hands!
+    // Playful autonomous mix: natural stroll, grab/climb small text, tilted corner peek, chameleon hide, or card-by-card hop!
+    const textTargets = Array.from(document.querySelectorAll('p, [data-mossy-grab]')).filter((el) => {
+      const r = el.getBoundingClientRect();
+      return r.top > 120 && r.top < window.innerHeight - 80 && r.width > 80;
+    });
+    if (textTargets.length > 0 && Math.random() < 0.20) {
+      const tx = textTargets[Math.floor(Math.random() * textTargets.length)];
+      grabAndClimb(tx, currentPerch && currentPerch !== tx ? currentPerch : null, 0.5);
+      return;
+    }
+
+    // 22% chance: hide behind the card peeking out with tilted head & gripping hands!
     if (currentPerch && Math.random() < 0.24) {
       const sides = ['top', 'left', 'right'];
       const side = sides[Math.floor(Math.random() * sides.length)];
@@ -867,6 +1075,7 @@
       if (el) walkAlongSurface(el, clamp(ratioX, 0.12, 0.88), WALK_SPEED);
     },
     hideBehind,
+    climbText: grabAndClimb,
     popOut: popOutFromHide,
     hopRandom: () => {
       const candidates = getVisiblePerches();
