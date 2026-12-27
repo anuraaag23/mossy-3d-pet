@@ -4,6 +4,7 @@ import { CollisionWorld, MOSSY_METRICS } from '../src/physics/CollisionWorld';
 import { SoftBodySim } from '../src/physics/SoftBody';
 import { JumpPhysics } from '../src/physics/JumpPhysics';
 import { ClothPatch } from '../src/physics/ClothSim';
+import { SantaCapCloth } from '../src/physics/SantaCapCloth';
 import { solveTwoBoneIK } from '../src/physics/TwoBoneIK';
 import { ToyPhysics } from '../src/physics/ToyPhysics';
 import { CryParticleSystem } from '../src/scene/CryParticleSystem';
@@ -185,6 +186,49 @@ describe('ClothPatch XPBD', () => {
     }
     patch.dispose();
     mat.dispose();
+  });
+
+  it('simulates full-volume SantaCapCloth with pinned rim, wind sway, collision safety, and live pom-pom tracking', () => {
+    const cw = new CollisionWorld();
+    const dummyTex = new THREE.Texture();
+    const cap = new SantaCapCloth(dummyTex, dummyTex);
+    cap.setVisible(true);
+
+    const rig = new THREE.Matrix4();
+    const inv = new THREE.Matrix4();
+    const initTipY = cap.pos[cap.tipIndex * 3 + 1]!;
+    for (let i = 0; i < 60; i++) {
+      cap.step(1 / 60, rig, inv, cw, {
+        substeps: 4,
+        wind: { x: 1.8, y: 0.2, z: -0.6 },
+        time: i / 60,
+        enabled: true,
+      });
+    }
+
+    // Ring 0 stays rigidly pinned; tip particle moves smoothly under gravity/wind & pom-pom matches tip exactly
+    expect(cap.pos[0]).toBeCloseTo(cap.pins[0]!.localOffset.x, 4);
+    expect(cap.pos[1]).toBeCloseTo(cap.pins[0]!.localOffset.y, 4);
+    const tipX = cap.pos[cap.tipIndex * 3]!;
+    const tipY = cap.pos[cap.tipIndex * 3 + 1]!;
+    const tipZ = cap.pos[cap.tipIndex * 3 + 2]!;
+    expect(Number.isFinite(tipX) && Number.isFinite(tipY) && Number.isFinite(tipZ)).toBe(true);
+    expect(Math.abs(tipY - initTipY)).toBeGreaterThan(0.01);
+    expect(cap.pomMesh.position.x).toBeCloseTo(tipX, 4);
+    expect(cap.pomMesh.position.y).toBeCloseTo(tipY, 4);
+    expect(cap.pomMesh.position.z).toBeCloseTo(tipZ, 4);
+
+    // Every free cloth vertex respects head/body collision proxy
+    for (let i = cap.segs; i < cap.count; i++) {
+      const col = cw.resolveTorsoLocal(
+        { x: cap.pos[i * 3]!, y: cap.pos[i * 3 + 1]!, z: cap.pos[i * 3 + 2]! },
+        0.04,
+      );
+      expect(col.collided).toBe(false);
+    }
+
+    cap.dispose();
+    dummyTex.dispose();
   });
 });
 

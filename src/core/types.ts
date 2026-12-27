@@ -9,6 +9,7 @@ export type OutfitId =
   | 'hoodie'
   | 'partyhat'
   | 'beanie'
+  | 'santahat'
   | 'glasses'
   | 'sneakers'
   | 'winter';
@@ -347,6 +348,7 @@ export const OUTFITS: readonly OutfitMeta[] = [
   { id: 'hoodie', label: 'Hoodie', category: 'top', description: 'Cozy fleece hoodie & drawstrings', hasCloth: true, accent: '#6366f1' },
   { id: 'partyhat', label: 'Party', category: 'hat', description: 'Celebration cone with tassel', hasCloth: true, accent: '#8b5cf6' },
   { id: 'beanie', label: 'Beanie', category: 'hat', description: 'Ribbed knit beanie & pom', hasCloth: true, accent: '#ef4444' },
+  { id: 'santahat', label: 'Santa', category: 'hat', description: 'Velvet Santa cap with live XPBD cloth & pom-pom', hasCloth: true, accent: '#c81628' },
   { id: 'glasses', label: 'Specs', category: 'eyewear', description: 'Round acetate frames with clear glass', hasCloth: false, accent: '#334155' },
   { id: 'sneakers', label: 'Kicks', category: 'footwear', description: 'Chunky fitted mini sneakers', hasCloth: false, accent: '#f97316' },
   { id: 'winter', label: 'Winter', category: 'bundle', description: 'Beanie + Scarf + Sneakers', hasCloth: true, accent: '#0ea5e9' },

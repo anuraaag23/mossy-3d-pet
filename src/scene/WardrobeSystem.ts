@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { OutfitId, Vec3Like } from '../core/types';
 import { ClothPatch } from '../physics/ClothSim';
+import { SantaCapCloth } from '../physics/SantaCapCloth';
 import type { CollisionWorld } from '../physics/CollisionWorld';
 import { MOSSY_METRICS } from '../physics/CollisionWorld';
 import { createFabricKnitPbrMaps, type PbrMapSet } from './PbrTextures';
@@ -19,6 +20,7 @@ export class WardrobeSystem {
   private readonly tshirtGroup = new THREE.Group();
   private readonly hoodieGroup = new THREE.Group();
   private readonly beanieGroup = new THREE.Group();
+  private readonly santaGroup = new THREE.Group();
   private readonly partyHatGroup = new THREE.Group();
   private readonly glassesGroup = new THREE.Group();
   private readonly sneakerLeft = new THREE.Group();
@@ -29,6 +31,7 @@ export class WardrobeSystem {
   private readonly hoodieStrings: ClothPatch[] = [];
   private readonly partyTassel: ClothPatch;
   private readonly beaniePom: ClothPatch;
+  private readonly santaCap: SantaCapCloth;
 
   private activeOutfit: OutfitId = 'none';
   private loader = new GLTFLoader();
@@ -51,6 +54,7 @@ export class WardrobeSystem {
       this.tshirtGroup,
       this.hoodieGroup,
       this.beanieGroup,
+      this.santaGroup,
       this.partyHatGroup,
       this.glassesGroup,
     );
@@ -193,6 +197,11 @@ export class WardrobeSystem {
     for (const p of this.clothPatches) {
       this.clothWorldGroup.add(p.mesh);
     }
+
+    // Live full-volume 3D velvet Santa cap with XPBD cloth cone, woolly cuff, and swinging pom-pom
+    this.santaCap = new SantaCapCloth(this.fabricPbr.normalMap, this.fabricPbr.roughnessMap);
+    this.santaGroup.add(this.santaCap.cuffGroup);
+    this.clothWorldGroup.add(this.santaCap.clothMesh, this.santaCap.pomMesh);
 
     // Build crisp procedural fallbacks immediately so wardrobe works before GLB finishes loading
     this.buildProceduralFallbacks();
@@ -403,6 +412,7 @@ export class WardrobeSystem {
     const hasTee = id === 'tshirt';
     const hasHoodie = id === 'hoodie';
     const hasBeanie = id === 'beanie' || isWinter;
+    const hasSanta = id === 'santahat';
     const hasParty = id === 'partyhat';
     const hasGlasses = id === 'glasses';
     const hasSneakers = id === 'sneakers' || isWinter;
@@ -411,6 +421,7 @@ export class WardrobeSystem {
     this.tshirtGroup.visible = hasTee;
     this.hoodieGroup.visible = hasHoodie;
     this.beanieGroup.visible = hasBeanie;
+    this.santaGroup.visible = hasSanta;
     this.partyHatGroup.visible = hasParty;
     this.glassesGroup.visible = hasGlasses;
     this.sneakerLeft.visible = hasSneakers;
@@ -420,6 +431,7 @@ export class WardrobeSystem {
     this.hoodieStrings.forEach((p) => p.setVisible(hasHoodie));
     this.partyTassel.setVisible(hasParty);
     this.beaniePom.setVisible(hasBeanie);
+    this.santaCap.setVisible(hasSanta);
   }
 
   public getActiveClothParticleCount(): number {
@@ -427,6 +439,7 @@ export class WardrobeSystem {
     for (const p of this.clothPatches) {
       if (p.mesh.visible) total += p.count;
     }
+    if (this.santaCap.clothMesh.visible) total += this.santaCap.count;
     return total;
   }
 
@@ -447,10 +460,12 @@ export class WardrobeSystem {
         enabled: options.enabled,
       });
     }
+    this.santaCap.step(dt, rigWorldMatrix, invRigMatrix, collision, options);
   }
 
   public dispose(): void {
     this.clothPatches.forEach((p) => p.dispose());
+    this.santaCap.dispose();
     this.fabricPbr.dispose();
   }
 }

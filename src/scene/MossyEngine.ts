@@ -1373,7 +1373,7 @@ export class MossyEngine {
 
   private applyOutfitFurMasks(id: OutfitId): void {
     const isWinter = id === 'winter';
-    const hasBeanie = id === 'beanie' || isWinter;
+    const hasBeanie = id === 'beanie' || id === 'santahat' || isWinter;
     const hasScarf = id === 'scarf' || isWinter;
     const hasTorso = id === 'tshirt' || id === 'hoodie';
     this.fur.uniforms.uFurTrimHat.value = hasBeanie ? 1.0 : 0.0;
