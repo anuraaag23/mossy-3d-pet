@@ -33,7 +33,7 @@
   const EFFECTIVE_ZOOM = (Number(ZOOM) * (FRAME_H / BOX_H)).toFixed(3);
   const THEME = ds.theme || 'light';
   const SELECTOR = ds.perch || 'h1, h2, h3, img, .card, .slide.active, [data-mossy-perch]';
-  const INTERVAL_MS = Math.max(7000, Number(ds.interval) || 11500);
+  const INTERVAL_MS = Math.max(4500, Number(ds.interval) || 6800);
   const FOOT_OFFSET = Number(ds.footOffset) || Math.round(FRAME_H * 0.355);
   const CHAMELEON_DEFAULT = ds.chameleon !== '0' && ds.chameleon !== 'false';
   const ORIGIN = (() => {
@@ -111,6 +111,7 @@
   let paused = false;
   let destroyed = false;
   let chameleonEnabled = CHAMELEON_DEFAULT;
+  let currentColor = COLOR;
   let camouflaged = false;
   let camoTimer = 0;
   let lastChameleonAt = 0;
@@ -289,7 +290,7 @@
         sampleCtx.clearRect(0, 0, 4, 4);
         sampleCtx.drawImage(el, 0, 0, 4, 4);
         const col = Math.min(3, Math.max(0, Math.floor(ratioX * 4)));
-        const d = sampleCtx.getImageData(col, 0, 1, 1).data;
+        const d = sampleCtx.getImageData(col, 1, 1, 1).data;
         if (d[3] > 180) {
           const lum = (0.2126 * d[0] + 0.7152 * d[1] + 0.0722 * d[2]) / 255;
           return { r: d[0], g: d[1], b: d[2], lum, hex: toHex(d[0], d[1], d[2]) };
@@ -313,13 +314,33 @@
         }
       }
       const bg = parseRgbString(cs.backgroundColor);
-      if (bg && bg.a >= 0.35) {
+      if (bg && bg.a >= 0.45) {
         const lum = (0.2126 * bg.r + 0.7152 * bg.g + 0.0722 * bg.b) / 255;
         return { r: bg.r, g: bg.g, b: bg.b, lum, hex: toHex(bg.r, bg.g, bg.b) };
       }
       node = node.parentElement;
     }
-    return { r: 235, g: 245, b: 238, lum: 0.92, hex: '#ebf5ee' };
+    return { r: 232, g: 238, b: 234, lum: 0.91, hex: '#e8eeea' };
+  };
+
+  // Sample the real visible surface directly behind Mossy (for accurate chameleon blending!)
+  const sampleBehindCenter = (fallbackEl, ratioX = perchRatioX) => {
+    const cx = clamp(curX + FRAME_W / 2, 1, window.innerWidth - 1);
+    const cy = clamp(curY + FRAME_H - FOOT_OFFSET - SIZE * 0.24, 1, window.innerHeight - 1);
+    const stack = document.elementsFromPoint(cx, cy);
+    for (const el of stack) {
+      if (el === iframe || el === peekBubble) continue;
+      if (el === document.documentElement) continue;
+      return sampleElementColor(el, ratioX);
+    }
+    return sampleElementColor(fallbackEl || document.body, ratioX);
+  };
+
+  const toCamoHex = (sample) => {
+    const sat = Math.max(sample.r, sample.g, sample.b) - Math.min(sample.r, sample.g, sample.b);
+    if (sat < 16 && sample.lum > 0.86) return '#e4ebe7';
+    if (sat < 16 && sample.lum < 0.20) return '#273244';
+    return sample.hex;
   };
 
   const syncEnvironmentLight = (el, ratioX = perchRatioX) => {
@@ -329,38 +350,38 @@
   };
 
   const reveal = (line) => {
+    clearTimeout(camoTimer);
     if (!camouflaged) return;
     camouflaged = false;
-    clearTimeout(camoTimer);
-    send('reveal', { line: line || REVEAL_LINES[Math.floor(Math.random() * REVEAL_LINES.length)] });
+    send('reveal', { line: line || '', color: currentColor });
   };
 
-  const blendIntoSurface = (el = currentPerch, line) => {
-    const sample = syncEnvironmentLight(el || document.body, perchRatioX);
-    // Keep neutral white surfaces slightly mossy-pastel so Mossy feels shy & camouflaged, never erased
-    const sat =
-      Math.max(sample.r, sample.g, sample.b) - Math.min(sample.r, sample.g, sample.b);
-    const hex = sat < 18 && sample.lum > 0.85 ? '#dbe7ea' : sample.hex;
+  const blendIntoSurface = (el = null, line) => {
+    const sample = el ? syncEnvironmentLight(el, perchRatioX) : (() => {
+      const s = sampleBehindCenter(currentPerch || document.body, perchRatioX);
+      send('envLight', { r: s.r / 255, g: s.g / 255, b: s.b / 255, lum: s.lum });
+      return s;
+    })();
+    const hex = toCamoHex(sample);
     camouflaged = true;
     lastChameleonAt = performance.now();
-    send('hide', { hex, line: line || HIDE_LINES[Math.floor(Math.random() * HIDE_LINES.length)] });
+    send('hide', { hex, line: line !== undefined ? line : HIDE_LINES[Math.floor(Math.random() * HIDE_LINES.length)] });
     clearTimeout(camoTimer);
     camoTimer = window.setTimeout(() => {
       if (!destroyed && camouflaged && mode === 'idle') reveal();
-    }, 3800 + Math.random() * 2000);
+    }, 4200 + Math.random() * 1800);
     return hex;
   };
 
   const maybeChameleonHide = (el) => {
     if (!chameleonEnabled || camouflaged || mode !== 'idle') return;
     const now = performance.now();
-    if (now - lastChameleonAt < 18000) return;
+    if (now - lastChameleonAt < 14000) return;
     const sample = sampleElementColor(el || document.body, perchRatioX);
     const sat = Math.max(sample.r, sample.g, sample.b) - Math.min(sample.r, sample.g, sample.b);
-    // Calm occasional camouflage rather than instant color-switching after every move
-    const chance = sat > 45 ? 0.34 : sample.lum < 0.35 ? 0.28 : 0.12;
+    const chance = sat > 45 ? 0.36 : sample.lum < 0.35 ? 0.30 : 0.14;
     if (Math.random() < chance) {
-      blendIntoSurface(el, Math.random() < 0.45 ? HIDE_LINES[Math.floor(Math.random() * HIDE_LINES.length)] : '');
+      blendIntoSurface(el, Math.random() < 0.4 ? HIDE_LINES[Math.floor(Math.random() * HIDE_LINES.length)] : '');
     }
   };
 
@@ -528,7 +549,7 @@
   };
 
   /** Hide behind a card showing upper head, wide peeking eye & edge-gripping hand! */
-  const hideBehind = (target, side, ratio = 0.48, withCamo = true) => {
+  const hideBehind = (target, side, ratio = 0.48, withCamo = true, forceSide = false) => {
     if (destroyed || mode === 'drag') return;
     const el =
       (typeof target === 'string' ? document.querySelector(target) : target) ||
@@ -537,8 +558,9 @@
       getVisiblePerches()[0];
     if (!el) return;
 
-    const chosenSide = choosePeekSide(el, side);
+    const chosenSide = forceSide && (side === 'left' || side === 'right' || side === 'top') ? side : choosePeekSide(el, side);
     stopMotion();
+    clearTimeout(camoTimer);
     currentPerch = el;
     perchRatioX = ratio;
     mode = 'hide';
@@ -546,15 +568,15 @@
     send('face', 0);
     send('roamPeek', chosenSide);
     if (withCamo && chameleonEnabled) {
-      const sample = syncEnvironmentLight(el, ratio);
-      const sat = Math.max(sample.r, sample.g, sample.b) - Math.min(sample.r, sample.g, sample.b);
-      const hex = sat < 18 && sample.lum > 0.85 ? '#dbe7ea' : sample.hex;
+      const sampleRatio = chosenSide === 'left' ? 0.08 : chosenSide === 'right' ? 0.92 : ratio;
+      const sample = syncEnvironmentLight(el, sampleRatio);
+      const hex = toCamoHex(sample);
       camouflaged = true;
       lastChameleonAt = performance.now();
       send('setCustomColor', hex);
     } else if (!withCamo && camouflaged) {
       camouflaged = false;
-      send('setColor', COLOR);
+      send('setColor', currentColor);
     }
     send('say', '');
     applyHideTransformAndClip(el, chosenSide, ratio, 0.15);
@@ -599,7 +621,7 @@
       else if (side === 'left') applyPos(r.left - FRAME_W / 2 - SIZE * 0.16, r.top + r.height * ratio - FRAME_H + FOOT_OFFSET, true);
       else applyPos(r.right - FRAME_W / 2 + SIZE * 0.16, r.top + r.height * ratio - FRAME_H + FOOT_OFFSET, true);
     }
-    send('reveal', { line });
+    send('reveal', { line, color: currentColor });
     if (side !== 'top') {
       window.setTimeout(() => {
         if (!destroyed && mode === 'idle' && el) launchJumpTo(el, 0.5, 'wave', '');
@@ -627,14 +649,14 @@
         applyPos(r.left + r.width * ratio - FRAME_W / 2, r.top - FRAME_H + FOOT_OFFSET - 12, true);
       }
     }
-    send('reveal', { line: '' });
+    send('reveal', { line: '', color: currentColor });
     send('roamFall', 'fear');
     send('say', 'Eek!!', 1.4);
     const kickX = side === 'left' ? -68 : side === 'right' ? 68 : 0;
     startGravityDrop(kickX, -145);
   };
 
-  // Detect if Mossy was dragged and released right next to the LEFT or RIGHT edge of a card!
+  // Detect if Mossy was dragged and released near ANY card edge OR right inside the gap BETWEEN two cards!
   const findNearbyCardSide = (cx, cy) => {
     const cards = Array.from(document.querySelectorAll('.card, .photo-card, img, .carousel, .slide.active, [data-mossy-perch]'));
     let best = null;
@@ -642,14 +664,15 @@
       if (el === iframe || el.hasAttribute('data-mossy-skip')) continue;
       const r = el.getBoundingClientRect();
       if (r.width < 80 || r.height < 48) continue;
-      if (cy < r.top + 8 || cy > r.bottom - 10) continue;
+      if (cy < r.top - 12 || cy > r.bottom + 10) continue;
       const dLeft = Math.abs(cx - r.left);
       const dRight = Math.abs(cx - r.right);
       const ratio = clamp((cy - r.top) / Math.max(1, r.height), 0.24, 0.72);
-      if (dLeft <= 64 && hasSideClearance(el, 'left')) {
+      // Explicit drag allows peeking BETWEEN two adjacent cards as long as there's viewport room!
+      if (dLeft <= 76 && r.left >= 22) {
         if (!best || dLeft < best.dist) best = { el, side: 'left', ratio, dist: dLeft };
       }
-      if (dRight <= 64 && hasSideClearance(el, 'right')) {
+      if (dRight <= 76 && window.innerWidth - r.right >= 22) {
         if (!best || dRight < best.dist) best = { el, side: 'right', ratio, dist: dRight };
       }
     }
@@ -1121,7 +1144,7 @@
     animRaf = requestAnimationFrame(step);
   };
 
-  const extendUserPlay = (ms = 16000) => {
+  const extendUserPlay = (ms = 10000) => {
     if (Date.now() < troubledUntil) return;
     userPlayUntil = Math.max(userPlayUntil, Date.now() + ms);
     scheduleNext();
@@ -1192,7 +1215,7 @@
     const dropCy = curY + FRAME_H - FOOT_OFFSET - SIZE * 0.28;
     const edgeSnap = findNearbyCardSide(dropCx, dropCy);
     if (edgeSnap && !tinyClick) {
-      hideBehind(edgeSnap.el, edgeSnap.side, edgeSnap.ratio, chameleonEnabled);
+      hideBehind(edgeSnap.el, edgeSnap.side, edgeSnap.ratio, chameleonEnabled, true);
     } else if (tinyClick || stale) {
       startGravityDrop(0, 0);
     } else {
@@ -1209,11 +1232,11 @@
     const msg = e.data;
     if (!msg || !msg.mossyEvent) return;
     if (msg.mossyEvent === 'userPlay') {
-      extendUserPlay(msg.durationMs || 16000);
+      extendUserPlay(msg.durationMs || 10000);
     } else if (msg.mossyEvent === 'troubled') {
       escapeWhenTroubled(msg.reason);
     } else if (msg.mossyEvent === 'dragStart') {
-      extendUserPlay(16000);
+      extendUserPlay(10000);
       stopMotion();
       if (hideState) clearHideClip();
       if (camouflaged) reveal();
@@ -1376,7 +1399,7 @@
   const scheduleNext = () => {
     clearTimeout(autoTimer);
     if (paused || destroyed || reducedMotion) return;
-    const calmJitter = Math.round(Math.random() * 4500);
+    const calmJitter = Math.round(Math.random() * 2400);
     autoTimer = window.setTimeout(() => {
       autonomousTick();
       scheduleNext();
@@ -1439,7 +1462,7 @@
         window.setTimeout(() => {
           if (!destroyed && mode === 'idle' && !paused && Date.now() >= userPlayUntil) grabAndClimb(lowest, null, 0.5);
           scheduleNext();
-        }, 620);
+        }, 280);
       }
     };
     animRaf = requestAnimationFrame(step);
@@ -1454,7 +1477,7 @@
         send('wave');
         scheduleNext();
       }
-    }, 2600);
+    }, 1200);
   });
 
   window.MossyRoamer = {
@@ -1472,7 +1495,7 @@
       const pool = candidates.length > 1 ? candidates.filter((c) => c !== currentPerch) : candidates;
       goTo(pool[Math.floor(Math.random() * pool.length)]);
     },
-    blendNow: () => blendIntoSurface(currentPerch),
+    blendNow: () => blendIntoSurface(null),
     reveal,
     setChameleon: (enabled) => {
       chameleonEnabled = Boolean(enabled);
@@ -1481,17 +1504,48 @@
     drop: () => startGravityDrop(0, -120),
     do: (cmd, arg) => {
       if (cmd && cmd !== 'say' && cmd !== 'roamPeek' && cmd !== 'roamGrab' && cmd !== 'roamFall' && cmd !== 'envLight') {
-        extendUserPlay(16000);
+        extendUserPlay(10000);
       }
       send(cmd, arg);
     },
     setColor: (name) => {
+      clearTimeout(camoTimer);
       camouflaged = false;
+      currentColor = name;
       send('setColor', name);
     },
     setCustomColor: (hex) => send('setCustomColor', hex),
-    setSkinTone: (name) => send('setSkinTone', name),
+    setSkinTone: (name) => {
+      clearTimeout(camoTimer);
+      camouflaged = false;
+      send('setSkinTone', name);
+    },
     setOutfit: (id) => send('setOutfit', id),
+    syncBg: () => {
+      const sample = hideState
+        ? syncEnvironmentLight(
+            hideState.el,
+            hideState.side === 'left' ? 0.08 : hideState.side === 'right' ? 0.92 : hideState.ratio,
+          )
+        : (() => {
+            const s = sampleBehindCenter(currentPerch || document.body, perchRatioX);
+            send('envLight', { r: s.r / 255, g: s.g / 255, b: s.b / 255, lum: s.lum });
+            return s;
+          })();
+      if (sample.lum < 0.42) {
+        peekBubble.style.background = 'linear-gradient(155deg, rgba(30,41,59,0.72) 0%, rgba(15,23,42,0.46) 100%)';
+        peekBubble.style.color = '#f8fafc';
+        peekBubble.style.border = '1px solid rgba(255,255,255,0.22)';
+      } else {
+        peekBubble.style.background = 'linear-gradient(155deg, rgba(255,255,255,0.58) 0%, rgba(255,255,255,0.24) 100%)';
+        peekBubble.style.color = '#0f172a';
+        peekBubble.style.border = '1px solid rgba(255,255,255,0.68)';
+      }
+      if (camouflaged) {
+        send('setCustomColor', toCamoHex(sample));
+      }
+      return sample;
+    },
     pause: () => {
       paused = true;
       clearTimeout(autoTimer);

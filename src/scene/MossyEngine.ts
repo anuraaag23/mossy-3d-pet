@@ -1336,6 +1336,7 @@ export class MossyEngine {
     saveColor(name);
     this.syncColorTargets();
     this.colorMorphActive = true;
+    this.hudTimer = 0;
     this.softBody.addSquashVelocity(2.2);
     this.sound.playUiTick();
   }
@@ -1367,6 +1368,7 @@ export class MossyEngine {
     saveSkinTone(name);
     this.syncColorTargets();
     this.colorMorphActive = true;
+    this.hudTimer = 0;
     this.softBody.addSquashVelocity(1.8);
     this.sound.playUiTick();
   }
@@ -1391,11 +1393,12 @@ export class MossyEngine {
     }
     this.applyOutfitFurMasks(id);
     this.wardrobe.setOutfit(id);
+    this.hudTimer = 0;
     this.softBody.addSquashVelocity(1.8);
     this.sound.playUiTick();
     if (id !== 'none') {
       this.startAction('giggle', 1.4);
-      this.say(pick(['Fancy!', 'Ooh, how do I look?', 'So cozy!']), 2.2);
+      if (Math.random() < 0.7) this.say(pick(['Fancy!', 'Ooh, how do I look?', 'So cozy!']), 2.0);
     }
   }
 
@@ -1407,7 +1410,8 @@ export class MossyEngine {
     this.act = a;
     this.actStart = this.simTime;
     this.actUntil = this.simTime + duration;
-    this.nextThinkAt = this.actUntil + rand(2.0, 4.8);
+    this.nextThinkAt = this.actUntil + rand(1.6, 3.8);
+    this.hudTimer = 0;
     this.cookieMesh.visible = a === 'eat';
     this.sneezedThisAct = false;
     if (a === 'eat') {
@@ -2498,16 +2502,20 @@ export class MossyEngine {
       }
       this.roamWalking = false;
       this.running = false;
-      this.startAction('sit', 5.8);
-      this.say(p.line || 'Shh... blending in!', 2.2);
+      if (this.act === 'idle') this.startAction('sit', 4.6);
+      if (p.line) this.say(p.line, 1.8);
       return;
     }
     if (cmd === 'reveal') {
-      const p = (data.arg ?? {}) as { line?: string };
+      const p = (data.arg ?? {}) as { line?: string; color?: FurColorName };
       this.roamPeek = 'none';
       this.customColorActive = false;
+      if (p.color && p.color in FUR_PALETTES) {
+        this.furColor = p.color;
+      }
       this.syncColorTargets();
       this.colorMorphActive = true;
+      this.hudTimer = 0;
       this.startAction('wave', 1.8);
       this.softBody.addSquashVelocity(3.2);
       this.sound.playGiggle();
@@ -2991,7 +2999,7 @@ export class MossyEngine {
 
     // Seamless GPU color-morph lerp across 253k fur strands, face clay, lips, eyelids, hands, feet & undercoat
     if (this.colorMorphActive) {
-      const k = 1 - Math.exp(-8.5 * dt);
+      const k = 1 - Math.exp(-12.5 * dt);
       const fu = this.fur.uniforms;
       fu.uBaseCol.value.lerp(this.tgtBase, k);
       fu.uDeepCol.value.lerp(this.tgtDeep, k);
