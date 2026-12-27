@@ -203,6 +203,25 @@ export class MossyEngine {
   private readonly tmpQuatA = new THREE.Quaternion();
   private readonly tmpQuatB = new THREE.Quaternion();
   private readonly tmpEuler = new THREE.Euler();
+  // Smooth real-time fur/skin color-morph state (zero cost when idle)
+  private colorMorphActive = false;
+  private readonly tgtBase = new THREE.Color();
+  private readonly tgtDeep = new THREE.Color();
+  private readonly tgtMid = new THREE.Color();
+  private readonly tgtCream = new THREE.Color();
+  private readonly tgtBelly = new THREE.Color();
+  private readonly tgtSkin = new THREE.Color();
+  private readonly tgtPaw = new THREE.Color();
+  private readonly tgtUnder = new THREE.Color();
+  private readonly curUnder = new THREE.Color();
+  private readonly curSkin = new THREE.Color();
+  private readonly curDeep = new THREE.Color();
+  private readonly curBase = new THREE.Color();
+  private readonly curCrease = new THREE.Color();
+  private readonly curLimbUnder = new THREE.Color();
+  private colorMorphBodyMesh: THREE.Mesh | null = null;
+  private colorMorphFaceMask: Float32Array | null = null;
+  private colorMorphMeshRef: THREE.BufferGeometry | null = null;
   private holdTick = 0;
   private zzzTimer = 0;
   private saveTimer = 0;
@@ -1138,11 +1157,86 @@ export class MossyEngine {
     this.say('Fresh start! Hi again!', 3);
   }
 
+  private syncColorTargets(): void {
+    const pal = FUR_PALETTES[this.furColor];
+    const tone = SKIN_TONES[this.skinTone];
+    this.tgtBase.set(pal.base);
+    this.tgtDeep.set(pal.deep);
+    this.tgtMid.set(pal.mid);
+    this.tgtCream.set(pal.cream);
+    this.tgtBelly.set(pal.bellyTint);
+    this.tgtSkin.set(tone.skin || pal.skin);
+    this.tgtPaw.set(tone.paw || pal.paw);
+    this.tgtUnder.set(pal.undercoat);
+  }
+
+  private ensureBodyFaceMask(geo: THREE.BufferGeometry): Float32Array {
+    if (this.colorMorphMeshRef === geo && this.colorMorphFaceMask) {
+      return this.colorMorphFaceMask;
+    }
+    const pos = geo.attributes['position'] as THREE.BufferAttribute;
+    const mask = new Float32Array(pos.count);
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      let faceMask = 0;
+      if (z > 0.14) {
+        const dEyeL = Math.hypot((x + 0.278) / 0.42, (y - 0.34) / 0.435);
+        const dEyeR = Math.hypot((x - 0.278) / 0.42, (y - 0.34) / 0.435);
+        const dBridge = Math.hypot(x / 0.22, (y - 0.18) / 0.27);
+        const dJaw = Math.hypot(x / 0.65, (y + 0.15) / 0.46);
+        const d = Math.min(Math.min(dEyeL, dEyeR), Math.min(dBridge, dJaw));
+        const t = clamp((d - 0.96) / 0.26, 0, 1);
+        faceMask = 1 - t * t * (3 - 2 * t);
+      }
+      mask[i] = faceMask;
+    }
+    this.colorMorphMeshRef = geo;
+    this.colorMorphFaceMask = mask;
+    return mask;
+  }
+
+  private stepBodyUndercoatColors(skinCol: THREE.Color, baseCol: THREE.Color, deepCol: THREE.Color, underCol: THREE.Color): void {
+    if (!this.colorMorphBodyMesh) {
+      const obj = this.rig.getObjectByName('Mossy_BodyMesh');
+      if (obj instanceof THREE.Mesh) this.colorMorphBodyMesh = obj;
+    }
+    const bodyMesh = this.colorMorphBodyMesh;
+    if (!bodyMesh) return;
+    const geo = bodyMesh.geometry;
+    const colAttr = geo.attributes['color'] as THREE.BufferAttribute | undefined;
+    const pos = geo.attributes['position'] as THREE.BufferAttribute;
+    if (!colAttr) {
+      this.applyUndercoatVertexColors(geo);
+      return;
+    }
+    const mask = this.ensureBodyFaceMask(geo);
+    const tmp = new THREE.Color();
+    const furRoot = new THREE.Color();
+    for (let i = 0; i < pos.count; i++) {
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      furRoot.copy(underCol).lerp(deepCol, clamp((0.35 - z) / 1.1, 0, 1) * 0.55);
+      furRoot.lerp(baseCol, clamp((y - 0.62) / 0.55, 0, 1) * 0.16);
+      furRoot.multiplyScalar(0.46);
+      tmp.copy(furRoot).lerp(skinCol, mask[i] ?? 0);
+      colAttr.setXYZ(i, tmp.r, tmp.g, tmp.b);
+    }
+    colAttr.needsUpdate = true;
+  }
+
   private applyPaletteAndSkin(): void {
     const pal = FUR_PALETTES[this.furColor];
     const tone = SKIN_TONES[this.skinTone];
     const skinHex = tone.skin || pal.skin;
     const pawHex = tone.paw || pal.paw;
+    this.syncColorTargets();
+    this.curBase.copy(this.tgtBase);
+    this.curDeep.copy(this.tgtDeep);
+    this.curUnder.copy(this.tgtUnder);
+    this.curSkin.copy(this.tgtSkin);
+    this.colorMorphActive = false;
     this.fur.setPalette(pal);
     this.face.setPalette(pal, skinHex);
     this.limbUnderMat.color.set(pal.undercoat).multiplyScalar(0.76);
@@ -1154,6 +1248,7 @@ export class MossyEngine {
     this.limbCreaseMat.color.set(skinHex).multiplyScalar(0.32);
     const bodyMesh = this.rig.getObjectByName('Mossy_BodyMesh');
     if (bodyMesh instanceof THREE.Mesh) {
+      this.colorMorphBodyMesh = bodyMesh;
       this.applyUndercoatVertexColors(bodyMesh.geometry);
     }
   }
@@ -1161,7 +1256,8 @@ export class MossyEngine {
   public setColor(name: FurColorName): void {
     this.furColor = name;
     saveColor(name);
-    this.applyPaletteAndSkin();
+    this.syncColorTargets();
+    this.colorMorphActive = true;
     this.softBody.addSquashVelocity(2.2);
     this.sound.playUiTick();
   }
@@ -1169,7 +1265,8 @@ export class MossyEngine {
   public setSkinTone(name: SkinToneName): void {
     this.skinTone = name;
     saveSkinTone(name);
-    this.applyPaletteAndSkin();
+    this.syncColorTargets();
+    this.colorMorphActive = true;
     this.softBody.addSquashVelocity(1.8);
     this.sound.playUiTick();
   }
@@ -2256,6 +2353,53 @@ export class MossyEngine {
     this.fur.uniforms.uTouchPos.value.copy(this.touchFurPos);
     this.fur.uniforms.uTouchDir.value.copy(this.touchFurDir);
     this.fur.uniforms.uTouchStrength.value = this.touchFurStrength;
+
+    // Seamless GPU color-morph lerp across 253k fur strands, face clay, lips, eyelids, hands, feet & undercoat
+    if (this.colorMorphActive) {
+      const k = 1 - Math.exp(-8.5 * dt);
+      const fu = this.fur.uniforms;
+      fu.uBaseCol.value.lerp(this.tgtBase, k);
+      fu.uDeepCol.value.lerp(this.tgtDeep, k);
+      fu.uMidCol.value.lerp(this.tgtMid, k);
+      fu.uCreamCol.value.lerp(this.tgtCream, k);
+      fu.uBellyCol.value.lerp(this.tgtBelly, k);
+
+      this.curBase.lerp(this.tgtBase, k);
+      this.curDeep.lerp(this.tgtDeep, k);
+      this.curUnder.lerp(this.tgtUnder, k);
+      this.curSkin.lerp(this.tgtSkin, k);
+
+      this.face.skinMat.color.lerp(this.tgtSkin, k);
+      this.face.skinMat.sheenColor.lerp(this.tgtCream, k);
+      this.face.lipMat.color.copy(this.face.skinMat.color);
+      this.face.lipMat.sheenColor.copy(this.face.skinMat.sheenColor);
+      this.face.socketMat.color.copy(this.face.skinMat.color).multiplyScalar(0.94);
+      this.face.socketMat.sheenColor.copy(this.face.skinMat.sheenColor);
+      this.face.creaseMat.color.copy(this.face.skinMat.color).multiplyScalar(0.42);
+
+      this.pawMat.color.lerp(this.tgtPaw, k);
+      this.pawMat.sheenColor.lerp(this.tgtCream, k);
+      this.handMat.color.copy(this.pawMat.color);
+      this.handMat.sheenColor.copy(this.pawMat.sheenColor);
+      this.bodyMat.sheenColor.lerp(this.tgtCream, k);
+      this.curLimbUnder.copy(this.curUnder).multiplyScalar(0.76);
+      this.limbUnderMat.color.copy(this.curLimbUnder);
+      this.curCrease.copy(this.curSkin).multiplyScalar(0.32);
+      this.limbCreaseMat.color.copy(this.curCrease);
+
+      this.stepBodyUndercoatColors(this.curSkin, this.curBase, this.curDeep, this.curUnder);
+
+      const err =
+        Math.abs(fu.uBaseCol.value.r - this.tgtBase.r) +
+        Math.abs(fu.uBaseCol.value.g - this.tgtBase.g) +
+        Math.abs(fu.uBaseCol.value.b - this.tgtBase.b) +
+        Math.abs(this.curSkin.r - this.tgtSkin.r) +
+        Math.abs(this.curSkin.g - this.tgtSkin.g) +
+        Math.abs(this.curSkin.b - this.tgtSkin.b);
+      if (err < 0.004) {
+        this.applyPaletteAndSkin();
+      }
+    }
 
     // Eye tracking toward pointer, toy ball, or curious glance
     let gx = Math.sin(this.simTime * 0.55) * 0.22;

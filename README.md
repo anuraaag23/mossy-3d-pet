@@ -20,11 +20,25 @@
 - **Apple iOS 27 Liquid Glass UI:** Minimal translucent dock with spring-stretch indicator, dual-mode ceramic-to-liquid toggles, **Activities Drawer**, Wardrobe & Settings sheets, adaptive light/dark theme, and live diagnostics.
 - **Formant-synthesized Web Audio creature voice:** Independent **Master / Voice / SFX** buses covering happy chirps, giggles, laughs, crying, chewing crunches, gulps, purrs, sneezes, singing, dance beats, bubble pops, confetti cork pops, and flip whooshes.
 
-## Demo Video & Screenshots
+## Demo Video (60 FPS) & Screenshots
 
-![Mossy Actions Demo](./docs/media/mossy_demo.gif)
+![Mossy 60 FPS Launch Ad Preview](./docs/media/mossy_demo.gif)
 
-[Watch full MP4 demo](./docs/media/mossy_demo.mp4)
+[Watch full 1280×720 60 FPS MP4 launch ad (Wave → Seamless 8-Color Morph → Bubbles → Confetti Party → Backflip → Cry)](./docs/media/mossy_demo.mp4)
+
+### 8 Fur Color Variants (Seamless Real-Time GPU Morphing)
+
+![Mossy 8 Color Variants Showcase](./docs/media/mossy_colors_showcase.png)
+
+| Lime | Sky | Berry | Tangerine |
+| :---: | :---: | :---: | :---: |
+| ![Lime](./docs/media/colors/lime.png) | ![Sky](./docs/media/colors/sky.png) | ![Berry](./docs/media/colors/berry.png) | ![Tangerine](./docs/media/colors/tangerine.png) |
+
+| Mint | Lavender | Gold | Coral |
+| :---: | :---: | :---: | :---: |
+| ![Mint](./docs/media/colors/mint.png) | ![Lavender](./docs/media/colors/lavender.png) | ![Gold](./docs/media/colors/gold.png) | ![Coral](./docs/media/colors/coral.png) |
+
+### Feature & Action Screenshots
 
 | Close-Up Face | Activities Drawer | Backflip |
 | :---: | :---: | :---: |
