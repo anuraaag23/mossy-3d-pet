@@ -22,7 +22,8 @@
 
 ## Demo Video (60 FPS) & Screenshots
 
-![Mossy 60 FPS Launch Ad Preview](./docs/media/mossy_demo.gif)
+https://github.com/user-attachments/assets/df604649-592a-457b-a5a5-3c4db1fe3f5a
+
 
 [Watch / Download full 1280×720 60 FPS MP4 launch ad (`4.35 MB`: Wave → Seamless 8-Color Morph → Bubbles → Confetti Party → Backflip → Cry)](https://github.com/anuraaag23/mossy-3d-pet/releases/download/v1.0.0/mossy_demo.mp4)
 
