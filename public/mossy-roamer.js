@@ -117,6 +117,8 @@
   let animRaf = 0;
   let animTimer = 0;
   let autoTimer = 0;
+  let userPlayUntil = 0;
+  let troubledUntil = 0;
   let lastActionIdx = -1;
   let dragStartSX = 0;
   let dragStartSY = 0;
@@ -1069,11 +1071,59 @@
     animRaf = requestAnimationFrame(step);
   };
 
+  const extendUserPlay = (ms = 16000) => {
+    if (Date.now() < troubledUntil) return;
+    userPlayUntil = Math.max(userPlayUntil, Date.now() + ms);
+    scheduleNext();
+  };
+
+  // Escape & hide behind the farthest visible card when the user troubles Mossy (rapid pokes / rough shake)!
+  const escapeWhenTroubled = (reason = 'poke') => {
+    userPlayUntil = 0;
+    troubledUntil = Date.now() + 7500;
+    clearTimeout(autoTimer);
+    stopMotion();
+    if (hideState) clearHideClip();
+    const perches = getVisiblePerches();
+    if (!perches.length) {
+      send('say', reason === 'shake' ? 'Too dizzy! Stop!' : 'Hmph! Too rough!', 2.0);
+      scheduleNext();
+      return;
+    }
+    const myCx = curX + FRAME_W / 2;
+    const myCy = curY + FRAME_H - FOOT_OFFSET;
+    const escapeEl = perches
+      .slice()
+      .sort((a, b) => {
+        const ra = a.getBoundingClientRect();
+        const rb = b.getBoundingClientRect();
+        const da = Math.hypot(ra.left + ra.width * 0.5 - myCx, ra.top - myCy);
+        const db = Math.hypot(rb.left + rb.width * 0.5 - myCx, rb.top - myCy);
+        return db - da;
+      })[0];
+    const line = reason === 'shake' ? 'Whoa! Too shaky, hiding!' : 'Hmph! Too rough, hiding!';
+    if (escapeEl && escapeEl !== currentPerch) {
+      launchJumpTo(escapeEl, 0.5, undefined, line, () => {
+        const side = choosePeekSide(escapeEl);
+        hideBehind(escapeEl, side, side === 'top' ? 0.5 : 0.46, chameleonEnabled);
+      });
+    } else if (escapeEl) {
+      const side = choosePeekSide(escapeEl);
+      hideBehind(escapeEl, side, side === 'top' ? 0.5 : 0.46, chameleonEnabled);
+    }
+    scheduleNext();
+  };
+
   window.addEventListener('message', (e) => {
     if (e.source !== iframe.contentWindow) return;
     const msg = e.data;
     if (!msg || !msg.mossyEvent) return;
-    if (msg.mossyEvent === 'dragStart') {
+    if (msg.mossyEvent === 'userPlay') {
+      extendUserPlay(msg.durationMs || 16000);
+    } else if (msg.mossyEvent === 'troubled') {
+      escapeWhenTroubled(msg.reason);
+    } else if (msg.mossyEvent === 'dragStart') {
+      extendUserPlay(16000);
       stopMotion();
       if (hideState) clearHideClip();
       if (camouflaged) reveal();
@@ -1107,6 +1157,7 @@
       iframe.style.cursor = 'grab';
       startGravityDrop(dragVx, dragVy);
     } else if (msg.mossyEvent === 'rightClick') {
+      extendUserPlay(16000);
       if (mode === 'hide' || hideState) {
         popOutFromHide('Eek! Caught me!');
       }
@@ -1133,6 +1184,8 @@
   const autonomousTick = () => {
     if (paused || mode !== 'idle' || destroyed || isMobile()) return;
     if (camouflaged) return;
+    // Stay right with the user while actively playing — don't leave unless troubled!
+    if (Date.now() < userPlayUntil) return;
 
     // 32% chance: stroll calmly at natural speed across the current ledge!
     if (currentPerch && Math.random() < 0.34) {
@@ -1203,6 +1256,7 @@
 
   const onHover = (e) => {
     if (paused || mode !== 'idle' || destroyed || isMobile()) return;
+    if (Date.now() < userPlayUntil) return;
     const el = e.target;
     if (!(el instanceof Element)) return;
     if (el.matches('img, [data-mossy-hover]') && el !== currentPerch) {
@@ -1261,6 +1315,13 @@
     send('roamWalk', true);
     const step = () => {
       if (destroyed || mode !== 'walk') return;
+      if (Date.now() < userPlayUntil) {
+        send('roamWalk', false);
+        send('face', 0);
+        mode = 'idle';
+        scheduleNext();
+        return;
+      }
       const t = Math.min(1, (performance.now() - t0) / 1000 / dur);
       applyPos(startX + (targetX - startX) * cruiseEase(t, dist), floorY);
       if (t < 1) {
@@ -1271,7 +1332,7 @@
         mode = 'idle';
         // Brief curious pause looking up at the ledge before climbing onto it!
         window.setTimeout(() => {
-          if (!destroyed && mode === 'idle' && !paused) grabAndClimb(lowest, null, 0.5);
+          if (!destroyed && mode === 'idle' && !paused && Date.now() >= userPlayUntil) grabAndClimb(lowest, null, 0.5);
           scheduleNext();
         }, 620);
       }
@@ -1313,7 +1374,12 @@
       if (!chameleonEnabled && camouflaged) reveal('Normal colors!');
     },
     drop: () => startGravityDrop(0, -120),
-    do: send,
+    do: (cmd, arg) => {
+      if (cmd && cmd !== 'say' && cmd !== 'roamPeek' && cmd !== 'roamGrab' && cmd !== 'roamFall' && cmd !== 'envLight') {
+        extendUserPlay(16000);
+      }
+      send(cmd, arg);
+    },
     setColor: (name) => {
       camouflaged = false;
       send('setColor', name);
@@ -1353,6 +1419,12 @@
     },
     get camouflaged() {
       return camouflaged;
+    },
+    get playing() {
+      return Date.now() < userPlayUntil;
+    },
+    get troubled() {
+      return Date.now() < troubledUntil;
     },
   };
 })();

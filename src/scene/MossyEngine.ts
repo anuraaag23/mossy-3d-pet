@@ -201,6 +201,8 @@ export class MossyEngine {
   private pinchDist = 0;
   private lastTapTime = 0;
   private tapTimestamps: number[] = [];
+  private troubleTimestamps: number[] = [];
+  private userPlayUntil = 0;
   private touchFurStrength = 0;
   private touchFurPos = new THREE.Vector3();
   private touchFurDir = new THREE.Vector3();
@@ -1858,9 +1860,56 @@ export class MossyEngine {
     e.stopPropagation();
   };
 
+  private markUserPlaying(durationSec = 16): void {
+    this.userPlayUntil = Math.max(this.userPlayUntil, this.simTime + durationSec);
+    this.nextThinkAt = Math.max(this.nextThinkAt, this.userPlayUntil);
+    if (this.isWidget && window.parent !== window) {
+      window.parent.postMessage({ mossyEvent: 'userPlay', durationMs: Math.round(durationSec * 1000) }, '*');
+    }
+  }
+
+  private registerTrouble(reason: 'poke' | 'shake' | 'rightClick'): boolean {
+    if (reason === 'shake') {
+      this.troubleTimestamps = [];
+      this.userPlayUntil = 0;
+      if (this.isWidget && window.parent !== window) {
+        window.parent.postMessage({ mossyEvent: 'troubled', reason }, '*');
+      }
+      return true;
+    }
+    this.troubleTimestamps = this.troubleTimestamps.filter((t) => this.simTime - t < 4.0);
+    this.troubleTimestamps.push(this.simTime);
+    if (this.troubleTimestamps.length >= 4) {
+      this.troubleTimestamps = [];
+      this.userPlayUntil = 0;
+      if (this.isWidget && window.parent !== window) {
+        window.parent.postMessage({ mossyEvent: 'troubled', reason }, '*');
+      } else {
+        // Standalone big pet backs away slightly & turns pouty when troubled
+        this.running = false;
+        this.hasMoveTarget = true;
+        const side = this.pos.x >= 0 ? -1 : 1;
+        this.moveTarget.set(
+          clamp(this.pos.x + side * Math.min(1.4, this.cameraRig.walkLimitX), -this.cameraRig.walkLimitX, this.cameraRig.walkLimitX),
+          clamp(this.pos.z - 0.35, -0.8, 0.8),
+        );
+      }
+      return true;
+    }
+    return false;
+  }
+
   private handleRightClick(zone: TouchZone, localHit: THREE.Vector3, localNorm: THREE.Vector3): void {
     this.wake(true);
     this.hudTimer = 0;
+    if (this.registerTrouble('rightClick')) {
+      this.startAction('cry', 2.8);
+      this.sound.playSad();
+      this.emitFx('💧', '#7ee8ff', 3);
+      this.say('Hmph! Too rough! Leaving...', 2.1);
+      return;
+    }
+    this.markUserPlaying(16);
     if (this.isWidget && window.parent !== window) {
       window.parent.postMessage({ mossyEvent: 'rightClick' }, '*');
     }
@@ -1990,6 +2039,7 @@ export class MossyEngine {
     if (hit) {
       const camDir = this.studio.camera.getWorldDirection(new THREE.Vector3());
       this.dragPlane.setFromNormalAndCoplanarPoint(camDir, hit.point);
+      this.markUserPlaying(16);
     }
     this.press = press;
   };
@@ -2177,11 +2227,14 @@ export class MossyEngine {
         this.roamDragTilt = 0;
         window.parent.postMessage({ mossyEvent: 'dragEnd', sx: e.screenX, sy: e.screenY }, '*');
       }
-      if (p.shake > 5) {
+      if (p.shake > 4) {
+        this.registerTrouble('shake');
         this.startAction('dizzy', 3.0);
         this.need('love', -0.04);
         this.sound.playSurprised();
-        this.say('Whoa... everything is spinning!', 2.4);
+        this.say('Whoa... too shaky! Hiding!', 2.2);
+      } else {
+        this.markUserPlaying(16);
       }
       return;
     }
@@ -2208,15 +2261,17 @@ export class MossyEngine {
 
     this.tapTimestamps = this.tapTimestamps.filter((t) => this.simTime - t < 3.0);
     this.tapTimestamps.push(this.simTime);
-    if (this.tapTimestamps.length >= 5) {
+    const troubledNow = this.registerTrouble('poke');
+    if (troubledNow || this.tapTimestamps.length >= 5) {
       this.tapTimestamps = [];
       this.startAction('cry', 3.2);
       this.need('love', -0.08);
       this.sound.playSad();
       this.emitFx('💧', '#7ee8ff', 3);
-      this.say('Aww, stop poking me... *sniff*', 2.6);
+      this.say(troubledNow ? 'Hey! Too much poking! Hiding!' : 'Aww, stop poking me... *sniff*', 2.4);
       return;
     }
+    this.markUserPlaying(16);
 
     if (this.simTime - this.lastTapTime < 0.3) {
       this.lastTapTime = 0;
@@ -2580,11 +2635,12 @@ export class MossyEngine {
       }
     }
 
-    // Autonomous AI thinking
+    // Autonomous AI thinking — stay put right with the user while actively playing (unless troubled!)
     if (
       this.settings.autoBehavior &&
       this.act === 'idle' &&
       !this.press &&
+      this.simTime > this.userPlayUntil &&
       this.simTime > this.nextThinkAt &&
       this.pos.y < 0.06
     ) {
