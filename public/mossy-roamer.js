@@ -119,6 +119,7 @@
   let perchRatioX = 0.5;
   let mode = 'idle'; // 'idle' | 'walk' | 'jump' | 'drag' | 'fall' | 'hide' | 'unhide' | 'hang' | 'climb' | 'swing'
   let hideState = null; // { el, side: 'top' | 'left' | 'right', ratio }
+  let swingHostEl = null; // Active real card/element Mossy is currently hanging beneath
   let hideSeq = 0;
   let bubbleOffsetX = 0;
   let bubbleOffsetY = 0;
@@ -698,6 +699,13 @@
     return (2.58 / visibleH) * FRAME_H;
   };
 
+  // Exact pixel Y inside the transparent frame corresponding to a rig world Y height (matches CameraRig lookY=-0.14)
+  const getGripScreenY = (gripWorldY = 1.30) => {
+    const effZ = Number(EFFECTIVE_ZOOM) || 2.8125;
+    const visibleH = 2 * 9.5 * effZ * Math.tan((14 * Math.PI) / 180);
+    return Math.round(FRAME_H * 0.5 - ((gripWorldY + 0.14) / visibleH) * FRAME_H);
+  };
+
   const hasTopClearance = (el, ratio = 0.5) => {
     const target = resolveHideHost(el);
     if (!isRealContentElement(target)) return false;
@@ -745,18 +753,18 @@
     return true;
   };
 
-  // Detect whether a card's bottom edge has real open vertical room to hang & swing without hitting cards/dock
+  // Detect whether a card's bottom edge has real open vertical room to hang & swing without hitting cards or the dock
   const hasBottomClearance = (el, ratio = 0.5, allowTight = false) => {
     const target = resolveHideHost(el);
     if (!isRealContentElement(target)) return false;
     const r = target.getBoundingClientRect();
     const bodyPx = getBodyPx();
     if (r.width < Math.max(96, Math.round(SIZE * 0.72))) return false;
-    const minDrop = allowTight ? Math.round(bodyPx * 0.72) : Math.round(bodyPx * 1.15) + 46;
+    const minDrop = allowTight ? Math.round(bodyPx * 0.88) : Math.round(bodyPx * 1.18);
     if (window.innerHeight - r.bottom < minDrop) return false;
     const gripX = clamp(r.left + r.width * ratio, r.left + 44, r.right - 44);
-    const offsetsX = [-Math.round(bodyPx * 0.22), 0, Math.round(bodyPx * 0.22)];
-    const offsetsY = [Math.round(bodyPx * 0.34), Math.round(bodyPx * (allowTight ? 0.62 : 0.82))];
+    const offsetsX = [-Math.round(bodyPx * 0.48), 0, Math.round(bodyPx * 0.48)];
+    const offsetsY = [Math.round(bodyPx * 0.34), Math.round(bodyPx * (allowTight ? 0.76 : 1.02))];
     for (const ox of offsetsX) {
       const tx = clamp(gripX + ox, 1, window.innerWidth - 1);
       for (const oy of offsetsY) {
@@ -765,10 +773,7 @@
         for (const b of blockers) {
           if (b === iframe || b === peekBubble || b === target || b === document.body || b === document.documentElement) continue;
           if (b.tagName === 'MAIN' || b.classList?.contains('wrap') || b.classList?.contains('grid')) continue;
-          if (b.matches && b.matches('.card, .photo-card, img, .carousel, .slide, .page-switcher, header, h1')) {
-            return false;
-          }
-          if (!allowTight && b.matches && b.matches('.controls')) {
+          if (b.matches && b.matches('.card, .photo-card, img, .carousel, .slide, .page-switcher, .controls, header, h1')) {
             return false;
           }
         }
@@ -1215,11 +1220,35 @@
     return best;
   };
 
+  // Detect if Mossy was dragged and released directly under ANY real card's bottom border (snap into real hanging!)
+  const findNearbyCardBottom = (cx, topY) => {
+    const seen = new Set();
+    const rawCards = Array.from(document.querySelectorAll('.card, .photo-card, .carousel, img, h1, [data-mossy-perch]'));
+    let best = null;
+    for (const rawEl of rawCards) {
+      const el = resolveHideHost(rawEl);
+      if (seen.has(el) || !isRealContentElement(el)) continue;
+      seen.add(el);
+      const r = el.getBoundingClientRect();
+      if (cx < r.left + 26 || cx > r.right - 26) continue;
+      const distY = Math.abs(topY - r.bottom);
+      const ratioX = clamp((cx - r.left) / Math.max(1, r.width), 0.16, 0.84);
+      if (distY <= 62 && hasBottomClearance(el, ratioX, true)) {
+        if (!best || distY < best.dist) best = { el, ratioX, dist: distY };
+      }
+    }
+    return best;
+  };
+
   const stopMotion = () => {
     if (animRaf) cancelAnimationFrame(animRaf);
     if (animTimer) clearTimeout(animTimer);
     animRaf = 0;
     animTimer = 0;
+    if (swingHostEl) {
+      swingHostEl = null;
+      iframe.style.clipPath = 'none';
+    }
     send('roamWalk', false);
     send('roamRun', false);
     send('roamSwing', 0);
@@ -1228,15 +1257,15 @@
   };
 
   /**
-   * Hang from the lower (bottom) border of an outer card with both raised hands facing forward,
-   * execute a real damped pendulum swing beneath the card, then drop cleanly!
+   * Hang from the real lower border of a visible card/text element with BOTH fists pinned pixel-for-pixel
+   * onto `r.bottom` (via MossyEngine's exact fixed-grip pendulum pivot) while fingertips tuck behind the card lip!
    */
   const hangBottomAndSwing = (target, ratioX = 0.5, allowTight = false) => {
     if (destroyed || mode === 'drag') return false;
     const rawEl = typeof target === 'string' ? document.querySelector(target) : target;
     if (!rawEl) return false;
     const el = resolveHideHost(rawEl);
-    if (!hasBottomClearance(el, ratioX, allowTight)) return false;
+    if (!isRealContentElement(el) || !hasBottomClearance(el, ratioX, allowTight)) return false;
 
     const seq = ++hideSeq;
     stopMotion();
@@ -1246,17 +1275,16 @@
     const beginApproach = () => {
       if (destroyed || seq !== hideSeq || mode === 'drag') return;
       const r = el.getBoundingClientRect();
-      const bodyPx = getBodyPx();
+      const gripLocalY = getGripScreenY(1.30);
       const gripX = clamp(r.left + r.width * ratioX, r.left + 44, r.right - 44);
       const anchorX = gripX - FRAME_W / 2;
-      const anchorY = r.bottom + Math.round(bodyPx * 1.12) - (FRAME_H - FOOT_OFFSET);
+      const anchorY = r.bottom - gripLocalY;
       const startX = curX;
       const startY = curY;
       const dist = Math.hypot(anchorX - startX, anchorY - startY);
-      const JUMP_DUR = reducedMotion ? 0.05 : clamp(dist / 320, 0.36, 0.80);
-      const JUMP_ARC = clamp(18 + dist * 0.12, 18, 68);
-      const SWING_DUR = 3.2;
-      const swingRadius = Math.round(bodyPx * 0.88);
+      const JUMP_DUR = reducedMotion ? 0.05 : clamp(dist / 320, 0.34, 0.78);
+      const JUMP_ARC = clamp(16 + dist * 0.10, 16, 58);
+      const SWING_DUR = 3.6;
       let stage = 'approach';
       let swingStart = 0;
 
@@ -1280,6 +1308,7 @@
           }
           stage = 'swing';
           mode = 'swing';
+          swingHostEl = el;
           swingStart = now;
           send('roamJump', { phase: 'idle', duration: 0.1, flip: false });
           send('roamGrab', 'swing');
@@ -1291,20 +1320,22 @@
 
         const st = Math.max(0, (now - swingStart) / 1000);
         if (st >= SWING_DUR) {
-          const finalKick = Math.cos(st * 4.4) * Math.exp(-0.24 * st) * 185;
+          const finalKick = Math.cos(st * 4.2) * Math.exp(-0.22 * st) * 165;
+          swingHostEl = null;
+          iframe.style.clipPath = 'none';
           send('roamSwing', 0);
           send('roamGrab', 'none');
-          startGravityDrop(finalKick, -85);
+          startGravityDrop(finalKick, -72);
           return;
         }
-        const angle = reducedMotion ? 0 : Math.exp(-0.24 * st) * 0.56 * Math.sin(st * 4.4);
+        // Keep iframe glued rock-steady to the real card bottom while Three.js pivots around fixed world grip points!
+        const angle = reducedMotion ? 0 : Math.exp(-0.22 * st) * 0.36 * Math.sin(st * 4.2);
         const liveR = el.getBoundingClientRect();
         const liveGripX = clamp(liveR.left + liveR.width * ratioX, liveR.left + 44, liveR.right - 44);
         const liveAnchorX = liveGripX - FRAME_W / 2;
-        const liveAnchorY = liveR.bottom + Math.round(bodyPx * 1.12) - (FRAME_H - FOOT_OFFSET);
-        const sx = liveAnchorX + Math.sin(angle) * swingRadius;
-        const sy = liveAnchorY - Math.round(swingRadius * (1 - Math.cos(angle)));
-        applyPos(sx, sy, true);
+        const liveAnchorY = liveR.bottom - getGripScreenY(1.30);
+        applyPos(liveAnchorX, liveAnchorY, true);
+        applyCardCutoutClip(liveAnchorX, liveAnchorY, liveR, 1);
         send('roamSwing', angle);
         animRaf = requestAnimationFrame(step);
       };
@@ -1337,10 +1368,10 @@
    */
   const grabAndClimb = (target, nextTarget, ratioX = 0.5, _hopsLeft = 3) => {
     const el = typeof target === 'string' ? document.querySelector(target) : target;
-    if (!el || destroyed || mode === 'drag') return;
+    if (!el || !isRealContentElement(el) || destroyed || mode === 'drag') return;
     const r = el.getBoundingClientRect();
     const grabX = clamp(r.left + r.width * ratioX - FRAME_W / 2, -((FRAME_W - SIZE) / 2) + 4, window.innerWidth - FRAME_W + ((FRAME_W - SIZE) / 2) - 4);
-    const hangY = clamp(r.top - FRAME_H + FOOT_OFFSET + Math.round(SIZE * 0.34), -FRAME_H * 0.3, window.innerHeight - FRAME_H + FOOT_OFFSET - 4);
+    const hangY = clamp(r.top - getGripScreenY(0.98), -FRAME_H * 0.3, window.innerHeight - FRAME_H + FOOT_OFFSET - 4);
     const topY = r.top - FRAME_H + FOOT_OFFSET;
     const startX = curX;
     const startY = curY;
@@ -1909,13 +1940,17 @@
     const totalMoved = Math.hypot(curX - dragOriginX, curY - dragOriginY);
     const stale = now - dragLastT > 90;
     const tinyClick = totalMoved < 36 || now - dragStartT < 160;
-    // If dropped beside a card's LEFT or RIGHT edge, snap right into side peeking!
+    // If dropped beside a card's LEFT/RIGHT edge -> peek; if dropped right underneath a real card's bottom edge -> hang & swing!
     const dropCx = curX + FRAME_W / 2;
     const dropCy = curY + FRAME_H - FOOT_OFFSET - SIZE * 0.28;
+    const dropTopY = curY + getGripScreenY(1.30);
     const edgeSnap = findNearbyCardSide(dropCx, dropCy);
+    const bottomSnap = !edgeSnap ? findNearbyCardBottom(dropCx, dropTopY) : null;
     setIframeInteractive(false);
     if (edgeSnap && !tinyClick) {
       hideBehind(edgeSnap.el, edgeSnap.side, edgeSnap.ratio, chameleonEnabled, true, true);
+    } else if (bottomSnap && !tinyClick) {
+      hangBottomAndSwing(bottomSnap.el, bottomSnap.ratioX, true);
     } else if (tinyClick || stale) {
       startGravityDrop(0, 0);
     } else {
@@ -1938,6 +1973,12 @@
     if (hideState && mode === 'hide' && hideState.el instanceof Element) {
       const hr = hideState.el.getBoundingClientRect();
       if (cx >= hr.left && cx <= hr.right && cy >= hr.top && cy <= hr.bottom) {
+        return false;
+      }
+    }
+    if (swingHostEl && mode === 'swing' && swingHostEl instanceof Element) {
+      const sr = swingHostEl.getBoundingClientRect();
+      if (cx >= sr.left && cx <= sr.right && cy >= sr.top && cy <= sr.bottom) {
         return false;
       }
     }

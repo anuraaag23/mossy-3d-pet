@@ -269,7 +269,8 @@ export class MossyEngine {
   private roamPeek: 'none' | 'top' | 'left' | 'right' = 'none';
   private roamGrab: 'none' | 'hang' | 'climb' | 'swing' = 'none';
   private roamSwingAngle = 0;
-  private swingArmStretch = 1;
+  private swingArmStretchL = 1;
+  private swingArmStretchR = 1;
   private roamTurnSnapTimer = 0;
   private roamFallMood: 'none' | 'fall' | 'afterFall' | 'fear' = 'none';
   private fearTimer = 0;
@@ -3238,26 +3239,46 @@ export class MossyEngine {
     this.leanPitch += (pose.leanX - this.leanPitch) * Math.min(1, dt * 6);
 
     const sq = clamp(this.softBody.squash.value, -0.17, 0.24);
-    this.pet.position.set(
-      this.pos.x + Math.cos(this.faceYaw) * this.weightShift,
-      this.pos.y + pose.bopY * 0.45 + stepLift - this.crouch,
-      this.pos.z - Math.sin(this.faceYaw) * this.weightShift,
-    );
-    this.pet.rotation.set(
-      this.leanPitch,
-      this.faceYaw + pose.twistY,
-      this.softBody.tiltZ.value + this.weightShift * 0.45 + (this.roamDragging ? this.roamDragTilt : 0),
-      'YXZ',
-    );
+    const isSwinging = this.roamGrab === 'swing';
+    const SWING_GRIP_X = 0.72;
+    const SWING_GRIP_Y = 1.30;
+    const SWING_GRIP_Z = 0.22;
+    if (isSwinging) {
+      // Exact rigid-body pendulum pivot around the two fixed world grip points (±SWING_GRIP_X, SWING_GRIP_Y, SWING_GRIP_Z):
+      // rotating pet by +theta swings the belly & feet while keeping the overhead grip bar stationary!
+      const theta = this.roamSwingAngle;
+      this.pet.position.set(
+        this.pos.x + SWING_GRIP_Y * Math.sin(theta),
+        this.pos.y + SWING_GRIP_Y * (1 - Math.cos(theta)),
+        this.pos.z,
+      );
+      this.pet.rotation.set(-0.04, this.faceYaw, theta, 'YXZ');
+    } else {
+      this.pet.position.set(
+        this.pos.x + Math.cos(this.faceYaw) * this.weightShift,
+        this.pos.y + pose.bopY * 0.45 + stepLift - this.crouch,
+        this.pos.z - Math.sin(this.faceYaw) * this.weightShift,
+      );
+      this.pet.rotation.set(
+        this.leanPitch,
+        this.faceYaw + pose.twistY,
+        this.softBody.tiltZ.value + this.weightShift * 0.45 + (this.roamDragging ? this.roamDragTilt : 0),
+        'YXZ',
+      );
+    }
     if (this.roamDragging) this.roamDragTilt *= Math.exp(-7.5 * dt);
 
     this.rig.scale.set(1 - sq * 0.42, 1 + sq, 1 - sq * 0.42);
     // Keep torso anchored cleanly above hips on landing compression (prevents legs collapsing inside belly!)
     this.rig.position.y = sq * 0.36;
-    const flipping = this.jumpPhysics.flipActive && (this.pos.y > 0.02 || this.jumpPhysics.activePhase === 'rise' || this.jumpPhysics.activePhase === 'apex' || this.jumpPhysics.activePhase === 'fall');
+    const flipping = !isSwinging && this.jumpPhysics.flipActive && (this.pos.y > 0.02 || this.jumpPhysics.activePhase === 'rise' || this.jumpPhysics.activePhase === 'apex' || this.jumpPhysics.activePhase === 'fall');
     const flipAngle = flipping ? this.jumpPhysics.flipAngle(this.flipDirection) : 0;
     this.lastFlipAngle = flipAngle;
-    this.rig.rotation.set(pose.headNod * 0.55 - this.gazeY * 0.08 + flipAngle, this.gazeX * 0.16, pose.headTiltZ);
+    if (isSwinging) {
+      this.rig.rotation.set(pose.headNod * 0.35 - this.gazeY * 0.06, this.gazeX * 0.14, 0);
+    } else {
+      this.rig.rotation.set(pose.headNod * 0.55 - this.gazeY * 0.08 + flipAngle, this.gazeX * 0.16, pose.headTiltZ);
+    }
 
     // Subtle secondary wobble on crown hair tuft
     this.tuftGroup.rotation.set(this.sway.z * 0.36, 0, -this.sway.x * 0.45);
@@ -3416,7 +3437,7 @@ export class MossyEngine {
       const hipWorld = flipping
         ? this.rig.localToWorld(hipLocal.clone())
         : this.pet.localToWorld(hipLocal.clone());
-      if (!flipping) {
+      if (!flipping && !isSwinging) {
         hipWorld.y = Math.max(hipWorld.y, ankleY + 0.44);
       }
       const spread = 0.46 + pose.footSpreadExtra + Math.max(0, -sq) * 0.52;
@@ -3504,7 +3525,18 @@ export class MossyEngine {
             this.pos.z - Math.sin(this.faceYaw) * (hideSide * 0.68 + f.side * 0.08) - 0.18,
           );
           f.yaw = this.faceYaw;
-        } else if (this.roamGrab === 'hang' || this.roamGrab === 'swing') {
+        } else if (isSwinging) {
+          // Real dangling pendulum feet rotating with the swinging torso (never glued to FLOOR_Y!)
+          f.step = null;
+          const kick = Math.sin(this.simTime * 7.8 + idx * Math.PI) * 0.16;
+          const hangFootLocal = new THREE.Vector3(
+            (MOSSY_METRICS.HIP_X + 0.05) * f.side,
+            MOSSY_METRICS.HIP_Y - 0.68 + Math.max(0, kick) * 0.08,
+            MOSSY_METRICS.HIP_Z + 0.08 + kick * 0.22,
+          );
+          f.pos.copy(this.pet.localToWorld(hangFootLocal));
+          f.yaw = this.faceYaw;
+        } else if (this.roamGrab === 'hang') {
           // Gentle kicking/dangling feet while hanging onto text edge!
           f.step = null;
           const kick = Math.sin(this.simTime * 7.5 + idx * Math.PI) * 0.12;
@@ -3625,14 +3657,9 @@ export class MossyEngine {
     });
 
     // Collision-aware arms: hands NEVER clip through Mossy's stomach or eyes!
-    // During bottom-card swing, gently shrug shoulders & allow playful Pixar overhead stretch so both fists visibly grip the card edge!
-    const wantArmStretch = this.roamGrab === 'swing' ? 1.44 : 1.0;
-    this.swingArmStretch += (wantArmStretch - this.swingArmStretch) * Math.min(1, dt * 11);
-    const armStretch = this.swingArmStretch;
-    const shoulderLift = this.roamGrab === 'swing' ? 0.28 : 0;
-    const effUpperLen = MOSSY_METRICS.ARM_UPPER_LEN * armStretch;
-    const effForeLen = MOSSY_METRICS.ARM_FORE_LEN * armStretch;
-    const effMaxReach = effUpperLen + effForeLen - 0.02;
+    // During bottom-card swing, lock both fists to exact fixed world grip points (±SWING_GRIP_X, SWING_GRIP_Y, SWING_GRIP_Z)
+    // and stretch each arm independently so the outer arm pulls taut while the inner elbow bends naturally!
+    const shoulderLift = isSwinging ? 0.28 : 0;
     const armCapsules: CapsuleProxy[] = [];
     this.arms.forEach((arm, idx) => {
       const shLocal = new THREE.Vector3(
@@ -3640,7 +3667,38 @@ export class MossyEngine {
         MOSSY_METRICS.SHOULDER_Y + shoulderLift,
         MOSSY_METRICS.SHOULDER_Z,
       );
-      const rawTarget = idx === 0 ? pose.handTargetL : pose.handTargetR;
+      let rawTarget: [number, number, number];
+      let targetStretch = 1.0;
+      if (isSwinging) {
+        const gripWorld = new THREE.Vector3(
+          this.pos.x + arm.side * SWING_GRIP_X,
+          this.pos.y + SWING_GRIP_Y,
+          this.pos.z + SWING_GRIP_Z,
+        );
+        const gripLocal = this.rig.worldToLocal(gripWorld);
+        rawTarget = [gripLocal.x, gripLocal.y, gripLocal.z];
+        const dist = shLocal.distanceTo(gripLocal);
+        targetStretch = clamp(
+          (dist + 0.02) / (MOSSY_METRICS.ARM_UPPER_LEN + MOSSY_METRICS.ARM_FORE_LEN),
+          1.0,
+          1.76,
+        );
+        if (idx === 0) this.swingArmStretchL = targetStretch;
+        else this.swingArmStretchR = targetStretch;
+      } else {
+        if (idx === 0) {
+          this.swingArmStretchL += (1.0 - this.swingArmStretchL) * Math.min(1, dt * 10);
+          targetStretch = this.swingArmStretchL;
+        } else {
+          this.swingArmStretchR += (1.0 - this.swingArmStretchR) * Math.min(1, dt * 10);
+          targetStretch = this.swingArmStretchR;
+        }
+        rawTarget = idx === 0 ? pose.handTargetL : pose.handTargetR;
+      }
+      const armStretch = targetStretch;
+      const effUpperLen = MOSSY_METRICS.ARM_UPPER_LEN * armStretch;
+      const effForeLen = MOSSY_METRICS.ARM_FORE_LEN * armStretch;
+      const effMaxReach = effUpperLen + effForeLen - 0.01;
       const safeTarget = this.collision.resolveHandTargetLocal(
         { x: rawTarget[0], y: rawTarget[1], z: rawTarget[2] },
         { x: shLocal.x, y: shLocal.y, z: shLocal.z },
@@ -3648,9 +3706,15 @@ export class MossyEngine {
         effMaxReach,
       );
 
-      const tVec = new THREE.Vector3(safeTarget.x, safeTarget.y, safeTarget.z);
-      arm.vel.addScaledVector(tVec.sub(arm.pos), 195 * dt).multiplyScalar(Math.exp(-12 * dt));
-      arm.pos.addScaledVector(arm.vel, dt);
+      if (isSwinging) {
+        // Lock fists rigidly onto the real card lip with zero spring lag!
+        arm.vel.set(0, 0, 0);
+        arm.pos.set(safeTarget.x, safeTarget.y, safeTarget.z);
+      } else {
+        const tVec = new THREE.Vector3(safeTarget.x, safeTarget.y, safeTarget.z);
+        arm.vel.addScaledVector(tVec.sub(arm.pos), 195 * dt).multiplyScalar(Math.exp(-12 * dt));
+        arm.pos.addScaledVector(arm.vel, dt);
+      }
 
       // Re-clamp spring-overshot hand strictly outside stomach/chest
       const clampedPos = this.collision.resolveHandTargetLocal(
@@ -3661,10 +3725,9 @@ export class MossyEngine {
       );
       arm.pos.set(clampedPos.x, clampedPos.y, clampedPos.z);
 
-      const pole =
-        this.roamGrab === 'swing'
-          ? new THREE.Vector3(arm.side * 0.95, 0.25, -0.35)
-          : new THREE.Vector3(arm.side * 0.85, -0.25, -0.65);
+      const pole = isSwinging
+        ? new THREE.Vector3(arm.side * 0.92, 0.28, -0.35)
+        : new THREE.Vector3(arm.side * 0.85, -0.25, -0.65);
       const ikRes = solveTwoBoneIK(
         shLocal,
         arm.pos,
@@ -3684,8 +3747,8 @@ export class MossyEngine {
         new THREE.Vector3(0, -1, 0),
         ikRes.end.clone().sub(ikRes.joint).normalize(),
       );
-      // Bias hand orientation upright & forward-facing so curled fingers remain visible even when raised in Dance/Wave
-      arm.hand.quaternion.identity().slerp(wantForeQuat, 0.28);
+      // Bias hand orientation upright & forward-facing so curled fingers wrap neatly behind the card edge
+      arm.hand.quaternion.identity().slerp(wantForeQuat, isSwinging ? 0.14 : 0.28);
 
       const curlTarget = idx === 0 ? pose.handCurlL : pose.handCurlR;
       arm.curl += (curlTarget - arm.curl) * Math.min(1, dt * 10);
