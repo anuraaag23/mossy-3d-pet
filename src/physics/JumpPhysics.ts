@@ -138,15 +138,16 @@ export class JumpPhysics {
   /** Smoothly eased 360° flip angle guaranteeing upright spot-and-land alignment. */
   public flipAngle(direction: 1 | -1): number {
     if (!this.flipActive) return 0;
-    const p = this.externalPhase
+    const rawP = this.externalPhase
       ? this.externalPhase === 'rise'
         ? 0.28 * this.phaseProgress
         : this.externalPhase === 'apex'
           ? 0.28 + 0.44 * this.phaseProgress
           : this.externalPhase === 'fall'
             ? 0.72 + 0.28 * this.phaseProgress
-            : 0
-      : clamp(this.flightElapsed / Math.max(0.25, this.estFlightDuration), 0, 1);
+            : 1
+      : this.flightElapsed / Math.max(0.25, this.estFlightDuration);
+    const p = clamp(rawP, 0, 1);
     // Slightly slow takeoff/land (clear silhouette) + fast mid-air tucked whip spin
     const eased = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
     return eased * Math.PI * 2 * direction;

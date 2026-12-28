@@ -147,9 +147,24 @@
   let animRaf = 0;
   let animTimer = 0;
   let autoTimer = 0;
+  const pendingTimers = new Set();
+  const scheduleTemp = (fn, ms) => {
+    const id = window.setTimeout(() => {
+      pendingTimers.delete(id);
+      if (!destroyed) fn();
+    }, ms);
+    pendingTimers.add(id);
+    return id;
+  };
+  const clearTempTimers = () => {
+    for (const id of pendingTimers) clearTimeout(id);
+    pendingTimers.clear();
+  };
   let userPlayUntil = 0;
   let troubledUntil = 0;
   let lastActionIdx = -1;
+  let lastMicroTrickIdx = -1;
+  let lastTextTarget = null;
   let dragStartSX = 0;
   let dragStartSY = 0;
   let dragStartT = 0;
@@ -217,9 +232,12 @@
 
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
-  const applyPos = (x, y, allowFree = false) => {
+  const applyPos = (x, y, allowFree = false, allowOffscreen = false) => {
     const padX = (FRAME_W - SIZE) / 2;
-    if (allowFree) {
+    if (allowOffscreen) {
+      curX = x;
+      curY = y;
+    } else if (allowFree) {
       curX = clamp(x, -FRAME_W * 0.55, window.innerWidth - FRAME_W * 0.45);
       curY = clamp(y, -FRAME_H * 0.45, window.innerHeight - FRAME_H * 0.45);
     } else {
@@ -252,7 +270,7 @@
     const minTop = Math.round(SIZE * 0.45);
     const maxTop = window.innerHeight - 36;
     return nodes.filter((el) => {
-      if (el === iframe || el.hasAttribute('data-mossy-skip')) return false;
+      if (el === iframe || el.hasAttribute('data-mossy-skip') || !isRealContentElement(el)) return false;
       const r = el.getBoundingClientRect();
       return (
         r.width >= 80 &&
@@ -323,7 +341,7 @@
         }
       }
     }
-    // Fallback if completely isolated: still cap via midpoint intermediate hop or climb
+    // Fallback if isolated: hop directly to the visible target element
     return [toEl];
   };
 
@@ -443,7 +461,7 @@
   };
 
   const sampleElementColor = (el, ratioX = 0.5, px, py) => {
-    if (el instanceof HTMLImageElement && el.complete && sampleCtx) {
+    if (el instanceof HTMLImageElement && el.complete && el.naturalWidth > 0 && sampleCtx) {
       try {
         sampleCtx.clearRect(0, 0, 16, 16);
         sampleCtx.drawImage(el, 0, 0, 16, 16);
@@ -502,11 +520,11 @@
     return sample;
   };
 
-  const reveal = (line) => {
+  const reveal = (line, silent = false) => {
     clearTimeout(camoTimer);
     if (!camouflaged) return;
     camouflaged = false;
-    send('reveal', { line: line || '', color: currentColor });
+    send('reveal', { line: line || '', color: currentColor, silent: Boolean(silent) });
   };
 
   const blendIntoSurface = (el = null, line) => {
@@ -622,7 +640,15 @@
     clearTimeout(peekBubbleTimer);
     peekBubbleTimer = window.setTimeout(() => {
       peekBubble.style.opacity = '0';
-      bubbleAnchorOverride = null;
+      if (mode === 'swing' && swingHostEl instanceof Element && swingHostEl.isConnected && swingHostEl.getBoundingClientRect().height < 96) {
+        const swR = swingHostEl.getBoundingClientRect();
+        bubbleAnchorOverride = {
+          x: swR.left + swR.width * swingRatioX,
+          y: Math.min(window.innerHeight - 20, swR.bottom + Math.round(getBodyPx() * 1.18)),
+        };
+      } else {
+        bubbleAnchorOverride = null;
+      }
     }, durationMs);
   };
 
@@ -1074,23 +1100,33 @@
       if (destroyed || paused || seq !== hideSeq || mode !== 'climb') return;
       const elapsed = Math.max(0, (now - t0) / 1000);
       const lr = el.getBoundingClientRect();
+      const bp = getBodyPx();
       const liveWallX =
         engineSide === 'left'
-          ? lr.left - FRAME_W / 2 - Math.round(getBodyPx() * 0.44)
-          : lr.right - FRAME_W / 2 + Math.round(getBodyPx() * 0.44);
-      const liveCornerY = Math.min(targetY, lr.top - FRAME_H + FOOT_OFFSET + Math.round(getBodyPx() * 0.42));
+          ? lr.left - FRAME_W / 2 - Math.round(bp * 0.44)
+          : lr.right - FRAME_W / 2 + Math.round(bp * 0.44);
+      const liveTargetY = corner
+        ? lr.top - FRAME_H + FOOT_OFFSET + Math.round(bp * 0.54)
+        : clamp(
+            lr.top + lr.height * ratio - FRAME_H + FOOT_OFFSET + SIZE * 0.12,
+            lr.top - FRAME_H * 0.34,
+            lr.bottom - FRAME_H * 0.72,
+          );
+      const liveCornerY = Math.min(liveTargetY, lr.top - FRAME_H + FOOT_OFFSET + Math.round(bp * 0.42));
       if (elapsed < pivotDur) {
         const u = Math.min(1, elapsed / pivotDur);
         const ease = 1 - Math.pow(1 - u, 2.2);
+        if (climbState) climbState.progress = 0;
         applyPos(startX + (liveWallX - startX) * ease, startY + (liveCornerY - startY) * (u * u) - Math.sin(u * Math.PI) * 10, true);
         animRaf = requestAnimationFrame(step);
         return;
       }
       if (stage !== 'down') stage = 'down';
       const ct = Math.min(1, (elapsed - pivotDur) / climbDownDur);
-      const ease = cruiseEase(ct, Math.max(12, Math.abs(targetY - liveCornerY)));
+      const ease = cruiseEase(ct, Math.max(12, Math.abs(liveTargetY - liveCornerY)));
+      if (climbState) climbState.progress = ease;
       const shimmy = Math.sin(ct * Math.PI * 4) * 1.8 * (1 - ct * 0.3);
-      applyPos(liveWallX + shimmy, liveCornerY + (targetY - liveCornerY) * ease, true);
+      applyPos(liveWallX + shimmy, liveCornerY + (liveTargetY - liveCornerY) * ease, true);
       if (ct < 1) {
         animRaf = requestAnimationFrame(step);
       } else {
@@ -1099,7 +1135,7 @@
         send('face', 0);
         mode = 'idle';
         animTimer = window.setTimeout(() => {
-          if (destroyed || seq !== hideSeq || mode !== 'idle') return;
+          if (destroyed || paused || seq !== hideSeq || mode !== 'idle') return;
           startHideClipPose(el, chosenSide, ratio, withCamo, sideExplicit);
         }, 120);
       }
@@ -1116,7 +1152,7 @@
    *   4. Tucks behind the card border and peeks out!
    */
   const hideBehind = (target, side, ratio = 0.48, withCamo = true, forceSide = false, immediate = false) => {
-    if (destroyed || mode === 'drag') return false;
+    if (destroyed || paused || mode === 'drag') return false;
     // STRICT: NEVER hide or peek in empty space without a real visible card or text element!
     const rawEl =
       target !== undefined && target !== null
@@ -1157,16 +1193,16 @@
       mode !== 'hide';
 
     const walkThenPeek = () => {
-      if (destroyed || seq !== hideSeq || mode === 'drag') return;
+      if (destroyed || paused || seq !== hideSeq || mode === 'drag') return;
       if (chosenSide === 'top') {
         walkAlongSurface(el, clamp(ratio, 0.14, 0.86), WALK_EDGE_SPEED, () => {
-          if (destroyed || seq !== hideSeq || mode === 'drag') return;
+          if (destroyed || paused || seq !== hideSeq || mode === 'drag') return;
           startHideClipPose(el, 'top', ratio, withCamo, side !== undefined);
         });
       } else {
         const cornerRatio = engineSide === 'left' ? 0.08 : 0.92;
         walkAlongSurface(el, cornerRatio, WALK_EDGE_SPEED, () => {
-          if (destroyed || seq !== hideSeq || mode === 'drag') return;
+          if (destroyed || paused || seq !== hideSeq || mode === 'drag') return;
           stepDownToHide(el, chosenSide, ratio, withCamo, side !== undefined, seq);
         });
       }
@@ -1183,7 +1219,7 @@
       // First hop cleanly onto the card itself (never teleport straight into a corner peek!)
       const entryRatio = engineSide === 'left' ? 0.28 : engineSide === 'right' ? 0.72 : clamp(ratio, 0.2, 0.8);
       launchJumpTo(el, entryRatio, undefined, '', () => {
-        if (destroyed || seq !== hideSeq || mode === 'drag') return;
+        if (destroyed || paused || seq !== hideSeq || mode === 'drag') return;
         walkThenPeek();
       });
     }
@@ -1211,8 +1247,8 @@
       clearHideClip();
       mode = 'idle';
       if (engineSide !== 'top' && el) {
-        window.setTimeout(() => {
-          if (!destroyed && seq === hideSeq && mode === 'idle') launchJumpTo(el, 0.5, 'wave', '');
+        scheduleTemp(() => {
+          if (!destroyed && !paused && seq === hideSeq && mode === 'idle' && el.isConnected) launchJumpTo(el, 0.5, 'wave', '');
         }, 220);
       }
     };
@@ -1258,16 +1294,17 @@
     };
 
     const step = (now) => {
-      if (destroyed || seq !== hideSeq || mode !== 'unhide') return;
+      if (destroyed || paused || seq !== hideSeq || mode !== 'unhide') return;
       const u = Math.min(1, (now - t0) / 1000 / DUR);
       const pop = easeOutBack(u);
       const x = startX + (endX - startX) * pop;
       const y = startY + (endY - startY) * pop - Math.sin(u * Math.PI) * (engineSide === 'top' ? 6 : 12);
       applyPos(x, y, true);
 
-      // Smoothly shrink the rounded card-rect cutout to 'none' ahead of overshoot apex so unhidden body stays visible throughout!
+      // Smoothly shrink the rounded card-rect cutout using LIVE rect so scrolling mid-unhide never shifts the hole!
       const clipScale = Math.max(0, 1 - u * 1.45);
-      applyCardCutoutClip(x, y, r, clipScale, el);
+      const liveR = el.isConnected ? el.getBoundingClientRect() : r;
+      applyCardCutoutClip(x, y, liveR, clipScale, el);
 
       if (u < 1) {
         animRaf = requestAnimationFrame(step);
@@ -1301,7 +1338,7 @@
         applyPos(r.left + r.width * ratio - FRAME_W / 2, r.top - FRAME_H + FOOT_OFFSET - 12, true);
       }
     }
-    send('reveal', { line: '', color: currentColor });
+    send('reveal', { line: '', color: currentColor, silent: true });
     send('roamFall', 'fear');
     send('say', 'Eek!!', 1.4);
     const kickX = side === 'left' ? -68 : side === 'right' ? 68 : 0;
@@ -1357,6 +1394,7 @@
   const stopMotion = () => {
     if (animRaf) cancelAnimationFrame(animRaf);
     if (animTimer) clearTimeout(animTimer);
+    clearTempTimers();
     animRaf = 0;
     animTimer = 0;
     if (swingHostEl) {
@@ -1365,6 +1403,7 @@
       iframe.style.clipPath = 'none';
     }
     climbState = null;
+    mode = 'idle';
     send('roamWalk', false);
     send('roamRun', false);
     send('roamSwing', 0);
@@ -1377,7 +1416,7 @@
    * onto `r.bottom` (via MossyEngine's exact fixed-grip pendulum pivot) while fingertips tuck behind the card lip!
    */
   const hangBottomAndSwing = (target, ratioX = 0.5, allowTight = false) => {
-    if (destroyed || mode === 'drag') return false;
+    if (destroyed || paused || mode === 'drag') return false;
     const rawEl = typeof target === 'string' ? document.querySelector(target) : target;
     if (!rawEl) return false;
     const el = resolveHideHost(rawEl);
@@ -1386,10 +1425,10 @@
     const seq = ++hideSeq;
     stopMotion();
     if (hideState) clearHideClip();
-    if (camouflaged) reveal();
+    if (camouflaged) reveal('', true);
 
     const beginApproach = () => {
-      if (destroyed || seq !== hideSeq || mode === 'drag') return;
+      if (destroyed || paused || seq !== hideSeq || mode === 'drag') return;
       const r = el.getBoundingClientRect();
       const gripPad = Math.max(24, Math.min(r.width * 0.32, Math.round(getBodyPx() * 0.56)));
       const gripLocalY = getGripScreenY(1.30);
@@ -1431,7 +1470,13 @@
           send('roamJump', { phase: 'idle', duration: 0.1, flip: false });
           send('roamGrab', 'swing');
           send('face', 0);
-          send('say', 'Wheee! Swinging!', 2.2);
+          const swR = el.getBoundingClientRect();
+          if (swR.height < 96) {
+            // Avoid covering short card labels above the grip bar — float bubble below Mossy's swinging feet!
+            showPeekBubble('Wheee! Swinging!', swR.left + swR.width * ratioX, Math.min(window.innerHeight - 20, swR.bottom + Math.round(getBodyPx() * 1.18)), 2200, 0);
+          } else {
+            send('say', 'Wheee! Swinging!', 2.2);
+          }
           animRaf = requestAnimationFrame(step);
           return;
         }
@@ -1533,7 +1578,7 @@
     const seq = ++hideSeq;
     stopMotion();
     if (hideState) clearHideClip();
-    if (camouflaged) reveal();
+    if (camouflaged) reveal('', true);
 
     const r0 = el.getBoundingClientRect();
     const grabKind = edge === 'left' ? 'sideUpRight' : 'sideUpLeft';
@@ -1623,7 +1668,9 @@
         }
         const ct = Math.min(1, (elapsed - JUMP_DUR - LATCH_DUR) / CLIMB_DUR);
         const surge = ct + Math.sin(ct * Math.PI * 6) * 0.018 * (1 - ct);
-        const y = liveStartY + (liveTopY + Math.round(bodyPx * 0.24) - liveStartY) * clamp(surge, 0, 1);
+        const p = clamp(surge, 0, 1);
+        if (climbState) climbState.progress = p;
+        const y = liveStartY + (liveTopY + Math.round(bodyPx * 0.24) - liveStartY) * p;
         const leanIn = Math.sin(ct * Math.PI * 6) * 1.8 * faceWallDir;
         applyPos(liveWallX + leanIn, y, true);
         animRaf = requestAnimationFrame(step);
@@ -1682,10 +1729,22 @@
           ? 'left'
           : 'right'
         : undefined);
-    const edge = chooseSideClimbEdge(el, autoEdge);
+    let edge = chooseSideClimbEdge(el, autoEdge);
     if (!edge) {
       send('say', 'No side room to step down!', 1.4);
       return false;
+    }
+    // Check downward vertical clearance along chosen edge; switch to opposite open edge if blocked beneath!
+    const hasEdgeDownClear = (side) => {
+      const rr = el.getBoundingClientRect();
+      const tx = clamp(side === 'left' ? rr.left - Math.round(getBodyPx() * 0.44) : rr.right + Math.round(getBodyPx() * 0.44), 1, window.innerWidth - 1);
+      const ty = clamp(rr.bottom + 14, 1, window.innerHeight - 1);
+      const blockers = document.elementsFromPoint(tx, ty);
+      return !blockers.some((b) => b !== iframe && b !== peekBubble && b !== el && b !== toEl && b.matches?.('.card, .photo-card, img, .carousel, .slide, .page-switcher, .controls, header, h1'));
+    };
+    const otherEdge = edge === 'left' ? 'right' : 'left';
+    if (!hasEdgeDownClear(edge) && chooseSideClimbEdge(el, otherEdge) === otherEdge && hasEdgeDownClear(otherEdge)) {
+      edge = otherEdge;
     }
 
     const seq = ++hideSeq;
@@ -1693,7 +1752,7 @@
       if (destroyed || paused || seq !== hideSeq || mode === 'drag') return;
       stopMotion();
       if (hideState) clearHideClip();
-      if (camouflaged) reveal();
+      if (camouflaged) reveal('', true);
 
       const grabKind = edge === 'left' ? 'sideDownRight' : 'sideDownLeft';
       const stepOffDir = edge === 'left' ? -1 : 1;
@@ -1760,8 +1819,10 @@
           if (stage !== 'climbDown') stage = 'climbDown';
           const ct = Math.min(1, (elapsed - PIVOT_DUR) / DOWN_DUR);
           const ease = ct + Math.sin(ct * Math.PI * 5) * 0.015 * (1 - ct);
+          const p = clamp(ease, 0, 1);
+          if (climbState) climbState.progress = p;
           const shimmy = Math.sin(ct * Math.PI * 5) * 1.6 * stepOffDir;
-          applyPos(liveWallX + shimmy, liveTopWallY + (liveBottomWallY - liveTopWallY) * clamp(ease, 0, 1), true);
+          applyPos(liveWallX + shimmy, liveTopWallY + (liveBottomWallY - liveTopWallY) * p, true);
           animRaf = requestAnimationFrame(step);
           return;
         }
@@ -1873,11 +1934,11 @@
           // 2. Short ballistic bunny-hop straight onto the CLOSEST edge of the next card!
           stopMotion();
           if (hideState) clearHideClip();
-          if (camouflaged) reveal();
+          if (camouflaged) reveal('', true);
           const nearRatio = hr.left + hr.width * 0.5 < myCxNow ? 0.84 : 0.16;
           launchJumpTo(hopTarget, nearRatio, undefined, '', () => {
             if (destroyed || paused || seq !== hideSeq || mode !== 'idle') return;
-            window.setTimeout(() => {
+            scheduleTemp(() => {
               if (!destroyed && !paused && seq === hideSeq && mode === 'idle') grabAndClimb(el, nextTarget, ratioX, _hopsLeft - 1, seq);
             }, 160);
           });
@@ -1899,7 +1960,21 @@
 
     stopMotion();
     if (hideState) clearHideClip();
-    if (camouflaged) reveal();
+    if (camouflaged) reveal('', true);
+
+    if (reducedMotion) {
+      applyPos(grabX, topY, true);
+      currentPerch = el;
+      perchRatioX = ratioX;
+      mode = 'idle';
+      syncEnvironmentLight(el, ratioX);
+      if (nextTarget) {
+        scheduleTemp(() => {
+          if (!destroyed && !paused && seq === hideSeq && mode === 'idle') goTo(nextTarget, 'wave');
+        }, 120);
+      }
+      return;
+    }
 
     mode = 'hang';
     climbState = { el, ratioX, phase: 'hang' };
@@ -2008,7 +2083,7 @@
       } else {
         mode = 'idle';
         if (nextTarget) {
-          window.setTimeout(() => {
+          scheduleTemp(() => {
             if (!destroyed && !paused && seq === hideSeq && mode === 'idle') goTo(nextTarget, 'wave');
           }, 360);
         }
@@ -2033,21 +2108,27 @@
 
   // --- Grounded Horizontal Walk Physics (Natural Speed, Zero Skating, Zero Flying!) ---
   const walkAlongSurface = (el, targetRatioX, speedPxPerSec = WALK_SPEED, onDone) => {
-    if (!el || destroyed) return;
+    if (!el || destroyed || paused || mode === 'drag') return;
+    const dest = getPerchCoords(el, targetRatioX);
+    // Refuse instant vertical air-teleports onto a different elevation — hop/climb cleanly via goTo!
+    if (currentPerch !== el && Math.abs(dest.y - curY) > 28) {
+      goTo(el);
+      return;
+    }
+    const mySeq = hideSeq;
     stopMotion();
     if (mode === 'hide' || hideState) clearHideClip();
-    if (camouflaged) reveal('Gotta stroll!');
+    if (camouflaged) reveal('', true);
     mode = 'walk';
     currentPerch = el;
     const startX = curX;
-    const dest = getPerchCoords(el, targetRatioX);
     const dx = dest.x - startX;
     if (reducedMotion || Math.abs(dx) < 8) {
       perchRatioX = targetRatioX;
       applyPos(dest.x, dest.y);
       mode = 'idle';
       syncEnvironmentLight(el, targetRatioX);
-      if (onDone) onDone();
+      if (onDone && !paused && mySeq === hideSeq) onDone();
       return;
     }
 
@@ -2059,7 +2140,7 @@
     send('roamWalk', true);
 
     const step = (now) => {
-      if (destroyed || mode !== 'walk') return;
+      if (destroyed || paused || mySeq !== hideSeq || mode !== 'walk') return;
       const t = Math.min(1, (now - t0) / 1000 / duration);
       const ease = cruiseEase(t, dist);
       const liveDest = getPerchCoords(el, targetRatioX);
@@ -2074,7 +2155,7 @@
         send('roamWalk', false);
         send('face', 0);
         mode = 'idle';
-        if (onDone) onDone();
+        if (onDone && !paused && mySeq === hideSeq) onDone();
       }
     };
     animRaf = requestAnimationFrame(step);
@@ -2082,10 +2163,11 @@
 
   // --- Ballistic Gravity Jump Across Ledges (Short crisp bunny-hops for close cards!) ---
   const launchJumpTo = (el, targetRatioX, landingAction, sayLine, onDone) => {
-    if (!el || destroyed) return;
+    if (!el || destroyed || paused || mode === 'drag') return;
+    const mySeq = hideSeq;
     stopMotion();
     if (mode === 'hide' || hideState) clearHideClip();
-    if (camouflaged) reveal();
+    if (camouflaged) reveal('', true);
     mode = 'jump';
     currentPerch = el;
     perchRatioX = targetRatioX;
@@ -2123,7 +2205,7 @@
     send('roamJump', { phase: 'anticipation', duration: ANTICIPATION_SEC, flip: isFlip });
 
     const step = (now) => {
-      if (destroyed || mode !== 'jump') return;
+      if (destroyed || paused || mySeq !== hideSeq || mode !== 'jump') return;
       const elapsed = (now - t0) / 1000;
       if (elapsed < ANTICIPATION_SEC) {
         animRaf = requestAnimationFrame(step);
@@ -2136,14 +2218,20 @@
         const x = startX + (liveDest.x - startX) * u;
         const deltaDestY = (liveDest.y - dest.y) * u;
         const y = startY + vy0 * ft + 0.5 * GRAVITY * ft * ft + deltaDestY;
-        applyPos(x, y);
+        applyPos(x, y, true);
 
         let nextStage = 'apex';
-        if (ft < tUp - 0.06) nextStage = 'rise';
-        else if (ft > tUp + 0.06) nextStage = 'fall';
+        let stageDur = 0.12;
+        if (ft < tUp - 0.06) {
+          nextStage = 'rise';
+          stageDur = Math.max(0.08, tUp - 0.06);
+        } else if (ft > tUp + 0.06) {
+          nextStage = 'fall';
+          stageDur = Math.max(0.08, tDown - 0.06);
+        }
         if (nextStage !== stage) {
           stage = nextStage;
-          send('roamJump', { phase: nextStage, duration: nextStage === 'apex' ? 0.16 : 0.24, flip: isFlip });
+          send('roamJump', { phase: nextStage, duration: stageDur, flip: isFlip });
         }
         animRaf = requestAnimationFrame(step);
         return;
@@ -2164,7 +2252,7 @@
       } else {
         mode = 'idle';
         if (onDone) {
-          onDone();
+          if (!paused && mySeq === hideSeq) onDone();
         } else if (chameleonEnabled && !landingAction && Math.random() < 0.52) {
           maybeChameleonHide(el);
         } else if (landingAction && !(isFlip && landingAction === 'backflip')) {
@@ -2177,9 +2265,10 @@
 
   /** Card-by-card / text-by-text smart locomotion (ZERO direct long-distance flying!). */
   const goTo = (target, landingAction, sayLine, _routeQueue = null) => {
-    if (destroyed || mode === 'drag') return;
+    if (destroyed || paused || mode === 'drag') return;
     const el = typeof target === 'string' ? document.querySelector(target) : target;
     if (!el) return;
+    const seq = hideSeq;
 
     const queue = _routeQueue ?? planRoute(currentPerch, el);
     const nextEl = queue[0] || el;
@@ -2189,9 +2278,9 @@
     const stepSay = isFinal ? sayLine : undefined;
 
     const finishOrNext = () => {
-      if (!isFinal && !destroyed && mode === 'idle') {
-        window.setTimeout(() => {
-          if (!destroyed && mode === 'idle') goTo(el, landingAction, sayLine, remaining);
+      if (!isFinal && !destroyed && !paused && seq === hideSeq && mode === 'idle') {
+        scheduleTemp(() => {
+          if (!destroyed && !paused && seq === hideSeq && mode === 'idle') goTo(el, landingAction, sayLine, remaining);
         }, 180);
       }
     };
@@ -2342,7 +2431,9 @@
         send('face', 0);
         syncEnvironmentLight(landedEl, perchRatioX);
         if (curVy > 380) send('say', 'Oof! Safe!', 1.4);
-        window.setTimeout(() => maybeChameleonHide(landedEl), 1800);
+        scheduleTemp(() => {
+          if (!destroyed && !paused && mode === 'idle' && landedEl.isConnected) maybeChameleonHide(landedEl);
+        }, 1800);
         return;
       }
 
@@ -2396,8 +2487,8 @@
     const line = reason === 'shake' ? 'Whoa! Scary shake!' : 'Eek! Running away!';
     send('say', line, 1.5);
     const hideAfterPause = (el) => {
-      window.setTimeout(() => {
-        if (destroyed || mode !== 'idle' || Date.now() < userPlayUntil) return;
+      scheduleTemp(() => {
+        if (destroyed || paused || mode !== 'idle' || Date.now() < userPlayUntil || !el.isConnected) return;
         const hostEl = resolveHideHost(el);
         const side = choosePeekSide(hostEl);
         if (side) {
@@ -2412,8 +2503,8 @@
         // Step 2: optional second short hop to a second card before finally sneaking behind to hide!
         const second = others[1];
         if (second && Math.random() < 0.45) {
-          window.setTimeout(() => {
-            if (destroyed || mode !== 'idle' || Date.now() < userPlayUntil) return;
+          scheduleTemp(() => {
+            if (destroyed || paused || mode !== 'idle' || Date.now() < userPlayUntil || !second.isConnected) return;
             launchJumpTo(second, 0.5, undefined, '', () => hideAfterPause(second));
           }, 420);
         } else {
@@ -2462,33 +2553,25 @@
   };
 
   const isPointOnMossyBody = (cx, cy) => {
-    // Respect exact card-rect cutout while hiding so clicks on cards pass straight through,
-    // while clicks on ANY unhidden visible part of Mossy (even sticking past a short card!) hit Mossy!
-    if (hideState && mode === 'hide' && hideState.el instanceof Element) {
+    // Respect exact card-rect cutout while hiding or unhiding so clicks on cards pass straight through,
+    // while clicks on ANY unhidden visible part of Mossy hit Mossy!
+    if (hideState && (mode === 'hide' || mode === 'unhide') && hideState.el instanceof Element && hideState.el.isConnected) {
       const hr = hideState.el.getBoundingClientRect();
       if (cx >= hr.left && cx <= hr.right && cy >= hr.top && cy <= hr.bottom) {
         return false;
       }
     }
-    if (swingHostEl && mode === 'swing' && swingHostEl instanceof Element) {
+    if (swingHostEl && mode === 'swing' && swingHostEl instanceof Element && swingHostEl.isConnected) {
       const sr = swingHostEl.getBoundingClientRect();
       if (cx >= sr.left && cx <= sr.right && cy >= sr.top && cy <= sr.bottom) {
         return false;
       }
     }
-    const clip = iframe.style.clipPath || '';
-    const m = clip.match(/inset\(\s*([\d.]+)px\s+([\d.]+)px\s+([\d.]+)px\s+([\d.]+)px\s*\)/i);
-    if (m) {
-      const ct = Number(m[1]);
-      const cr = Number(m[2]);
-      const cb = Number(m[3]);
-      const cl = Number(m[4]);
-      if (cx < curX + cl || cx > curX + FRAME_W - cr || cy < curY + ct || cy > curY + FRAME_H - cb) {
-        return false;
-      }
-    }
     const bodyPx = getBodyPx();
-    const petCx = curX + FRAME_W / 2;
+    let petCx = curX + FRAME_W / 2;
+    if (climbState && climbState.sideEdge) {
+      petCx += (climbState.sideEdge === 'left' ? 1 : -1) * bodyPx * 0.08;
+    }
     const petFootY = curY + FRAME_H - FOOT_OFFSET;
     let testX = cx;
     let testY = cy;
@@ -2546,7 +2629,7 @@
       hideSeq++;
       stopMotion();
       if (hideState) clearHideClip();
-      if (camouflaged) reveal();
+      if (camouflaged) reveal('', true);
       mode = 'drag';
       iframe.style.cursor = 'grabbing';
       dragStartSX = msg.sx;
@@ -2599,7 +2682,15 @@
         hidePeekBubble();
         return;
       }
-      bubbleAnchorOverride = null;
+      if (mode === 'swing' && swingHostEl instanceof Element && swingHostEl.isConnected && swingHostEl.getBoundingClientRect().height < 96) {
+        const swR = swingHostEl.getBoundingClientRect();
+        bubbleAnchorOverride = {
+          x: swR.left + swR.width * swingRatioX,
+          y: Math.min(window.innerHeight - 20, swR.bottom + Math.round(getBodyPx() * 1.18)),
+        };
+      } else {
+        bubbleAnchorOverride = null;
+      }
       bubbleOffsetX = msg.offsetX || 0;
       bubbleOffsetY = msg.offsetY || 0;
       bubbleTiltDeg = msg.tiltDeg || 0;
@@ -2612,116 +2703,149 @@
     }
   });
 
-  // --- Autonomous Roaming (Lively Walk, Hop, Climb, Peek & Chameleon Hide!) ---
+  // --- Autonomous Roaming (Balanced Weighted Pool + Anti-Repetition!) ---
   const autonomousTick = () => {
     if (paused || destroyed || isMobile()) return false;
     if (mode !== 'idle' || camouflaged || Date.now() < userPlayUntil) return 'retry';
-
-    // 32% chance: stroll calmly at natural speed across the current ledge!
-    if (currentPerch && Math.random() < 0.34) {
-      const r = currentPerch.getBoundingClientRect();
-      if (r.width > 160) {
-        const nextRatio = perchRatioX > 0.5 ? 0.16 + Math.random() * 0.25 : 0.58 + Math.random() * 0.26;
-        walkAlongSurface(currentPerch, nextRatio, WALK_SPEED, () => {
-          if (Math.random() < 0.4) maybeChameleonHide(currentPerch);
-        });
-        return;
-      }
-    }
-
-    // Playful autonomous mix: natural stroll, nearby grab/climb, tilted corner peek, chameleon hide, or card-by-card hop!
-    const myCxAuto = curX + FRAME_W / 2;
-    const myCyAuto = curY + FRAME_H - FOOT_OFFSET;
-    const textTargets = Array.from(document.querySelectorAll('p, [data-mossy-grab]')).filter((el) => {
-      const r = el.getBoundingClientRect();
-      if (r.top <= 120 || r.top >= window.innerHeight - 80 || r.width <= 80) return false;
-      const d = Math.hypot(r.left + r.width * 0.5 - myCxAuto, r.top - myCyAuto);
-      // ONLY grab text on the current card or an adjacent neighboring ledge (never teleport across the screen!)
-      return d <= 130;
-    });
-    if (textTargets.length > 0 && Math.random() < 0.22) {
-      const tx = textTargets[Math.floor(Math.random() * textTargets.length)];
-      grabAndClimb(tx, currentPerch && currentPerch !== tx ? currentPerch : null, 0.5);
-      return;
-    }
 
     // Autonomous dress-up during random movement when no user outfit is locked
     if (
       !userOutfitLocked &&
       currentOutfit === 'none' &&
       Date.now() >= autoOutfitCooldown &&
-      Math.random() < 0.34
+      Math.random() < 0.25
     ) {
       autoOutfitCooldown = Date.now() + 14000;
       send('autoOutfit');
     }
 
-    // 10% rare spontaneous startled/fear reaction followed quickly by a playful hop (never freeze in place!)
-    if (currentPerch && Math.random() < 0.10) {
-      send('roamFall', 'fear');
-      window.setTimeout(() => {
-        if (!destroyed && !paused && mode === 'idle' && Date.now() >= userPlayUntil) {
-          window.MossyRoamer?.hopRandom();
-        }
-      }, 950);
-      return;
-    }
+    const myCx = curX + FRAME_W / 2;
+    const myCy = curY + FRAME_H - FOOT_OFFSET;
+    const textTargets = Array.from(document.querySelectorAll('p, [data-mossy-grab]')).filter((el) => {
+      if (!isRealContentElement(el) || el === lastTextTarget) return false;
+      const r = el.getBoundingClientRect();
+      if (r.top <= 120 || r.top >= window.innerHeight - 80 || r.width <= 80) return false;
+      return Math.hypot(r.left + r.width * 0.5 - myCx, r.top - myCy) <= 130;
+    });
+    const hostEl = currentPerch && currentPerch.isConnected ? resolveHideHost(currentPerch) : null;
+    const widePerch = Boolean(currentPerch && currentPerch.isConnected && currentPerch.getBoundingClientRect().width > 160);
+    const peekSideOpt = hostEl ? choosePeekSide(hostEl) : null;
 
-    // 18% chance: hang from the lower edge of a visible card and do a joyful damped pendulum swing!
-    if (Math.random() < 0.18) {
-      const swung = swingBottom();
-      if (swung) return;
+    const actions = [];
+    if (widePerch) {
+      actions.push({
+        w: 22,
+        run: () => {
+          const nextRatio = perchRatioX > 0.5 ? 0.16 + Math.random() * 0.25 : 0.58 + Math.random() * 0.26;
+          walkAlongSurface(currentPerch, nextRatio, WALK_SPEED, () => {
+            if (Math.random() < 0.4) maybeChameleonHide(currentPerch);
+          });
+        },
+      });
     }
+    if (textTargets.length > 0) {
+      actions.push({
+        w: 14,
+        run: () => {
+          const tx = textTargets[Math.floor(Math.random() * textTargets.length)];
+          lastTextTarget = tx;
+          grabAndClimb(tx, currentPerch && currentPerch !== tx ? currentPerch : null, 0.5);
+        },
+      });
+    }
+    actions.push({
+      w: 13,
+      run: () => {
+        if (!swingBottom()) window.MossyRoamer?.hopRandom();
+      },
+    });
+    if (hostEl && peekSideOpt) {
+      actions.push({
+        w: 14,
+        run: () => {
+          hideBehind(hostEl, peekSideOpt, peekSideOpt === 'top' ? 0.5 : isCornerPeek(peekSideOpt) ? 0.14 : 0.44, chameleonEnabled);
+        },
+      });
+    }
+    if (currentPerch) {
+      actions.push({
+        w: 12,
+        run: () => {
+          let idx = Math.floor(Math.random() * MICRO_TRICKS.length);
+          if (idx === lastMicroTrickIdx) idx = (idx + 1) % MICRO_TRICKS.length;
+          lastMicroTrickIdx = idx;
+          send(MICRO_TRICKS[idx]);
+          if (Math.random() < 0.38) send('say', pickContextualRoamLine(currentPerch), 1.6);
+        },
+      });
+    }
+    if (chameleonEnabled && currentPerch && isRealContentElement(currentPerch)) {
+      actions.push({
+        w: 9,
+        run: () => blendIntoSurface(currentPerch, ''),
+      });
+    }
+    if (currentPerch) {
+      actions.push({
+        w: 3,
+        run: () => {
+          send('roamFall', 'fear');
+          scheduleTemp(() => {
+            if (!destroyed && !paused && mode === 'idle' && Date.now() >= userPlayUntil) {
+              window.MossyRoamer?.hopRandom();
+            }
+          }, 950);
+        },
+      });
+    }
+    actions.push({
+      w: 24,
+      run: () => {
+        const candidates = getVisiblePerches();
+        if (candidates.length === 0) return;
+        const pool = candidates.length > 1 ? candidates.filter((c) => c !== currentPerch) : candidates;
+        pool.sort((a, b) => {
+          const ra = a.getBoundingClientRect();
+          const rb = b.getBoundingClientRect();
+          return (
+            Math.hypot(ra.left + ra.width * 0.5 - myCx, ra.top - myCy) -
+            Math.hypot(rb.left + rb.width * 0.5 - myCx, rb.top - myCy)
+          );
+        });
+        const nearPool = pool.slice(0, Math.min(3, pool.length));
+        const next = nearPool[Math.floor(Math.random() * nearPool.length)];
+        goTo(next);
+      },
+    });
 
-    // 20% chance: hide behind the card (side, upper corner, or top) ONLY if an outer edge genuinely has open clearance!
-    if (currentPerch && Math.random() < 0.20) {
-      const hostEl = resolveHideHost(currentPerch);
-      const side = choosePeekSide(hostEl);
-      if (side) {
-        hideBehind(hostEl, side, side === 'top' ? 0.5 : isCornerPeek(side) ? 0.14 : 0.44, chameleonEnabled);
+    const totalW = actions.reduce((acc, a) => acc + a.w, 0);
+    let r = Math.random() * totalW;
+    for (const a of actions) {
+      r -= a.w;
+      if (r <= 0) {
+        a.run();
         return;
       }
     }
-
-    // 16% chance: playful trained micro-behavior right on current perch (stretch, wink, yawn, spin, hum, curious...)
-    if (currentPerch && Math.random() < 0.16) {
-      const trick = MICRO_TRICKS[Math.floor(Math.random() * MICRO_TRICKS.length)];
-      send(trick);
-      if (Math.random() < 0.38) send('say', pickContextualRoamLine(currentPerch), 1.6);
-      return;
-    }
-
-    // 14% chance: hide/camouflage right on this REAL card/text element (never empty floor!)
-    if (chameleonEnabled && currentPerch && isRealContentElement(currentPerch) && Math.random() < 0.14) {
-      blendIntoSurface(currentPerch, '');
-      return;
-    }
-
-    // Otherwise pick one of the CLOSEST neighboring visible ledges -> short natural hop!
-    const candidates = getVisiblePerches();
-    if (candidates.length === 0) return;
-    const pool = candidates.length > 1 ? candidates.filter((c) => c !== currentPerch) : candidates;
-    const myCx = curX + FRAME_W / 2;
-    const myCy = curY + FRAME_H - FOOT_OFFSET;
-    pool.sort((a, b) => {
-      const ra = a.getBoundingClientRect();
-      const rb = b.getBoundingClientRect();
-      const da = Math.hypot(ra.left + ra.width * 0.5 - myCx, ra.top - myCy);
-      const db = Math.hypot(rb.left + rb.width * 0.5 - myCx, rb.top - myCy);
-      return da - db;
-    });
-    const nearPool = pool.slice(0, Math.min(3, pool.length));
-    const next = nearPool[Math.floor(Math.random() * nearPool.length)];
-    goTo(next);
+    actions[actions.length - 1].run();
   };
 
   const syncScroll = () => {
     if (destroyed || isMobile()) return;
     if (mode === 'hide' && hideState) {
+      if (!hideState.el?.isConnected) {
+        clearHideClip();
+        mode = 'idle';
+        return;
+      }
       applyHideTransformAndClip(hideState.el, hideState.side, hideState.ratio, 1);
       return;
     }
     if (mode === 'swing' && swingHostEl instanceof Element) {
+      if (!swingHostEl.isConnected) {
+        stopMotion();
+        return;
+      }
       const lr = swingHostEl.getBoundingClientRect();
       const pad = Math.max(24, Math.min(lr.width * 0.32, Math.round(getBodyPx() * 0.56)));
       const gx = clamp(lr.left + lr.width * swingRatioX, lr.left + pad, Math.max(lr.left + pad, lr.right - pad));
@@ -2732,6 +2856,10 @@
       return;
     }
     if ((mode === 'hang' || mode === 'climb') && climbState && climbState.el instanceof Element) {
+      if (!climbState.el.isConnected) {
+        stopMotion();
+        return;
+      }
       const lr = climbState.el.getBoundingClientRect();
       if (climbState.sideEdge) {
         const bp = getBodyPx();
@@ -2739,10 +2867,10 @@
           climbState.sideEdge === 'left'
             ? lr.left - FRAME_W / 2 - Math.round(bp * 0.44)
             : lr.right - FRAME_W / 2 + Math.round(bp * 0.44);
-        const wy =
-          climbState.dir === 'down'
-            ? lr.top - FRAME_H + FOOT_OFFSET + Math.round(bp * 0.34)
-            : lr.top - FRAME_H + FOOT_OFFSET + Math.round(bp * 0.55);
+        const topW = lr.top - FRAME_H + FOOT_OFFSET + Math.round(bp * 0.24);
+        const botW = clamp(lr.bottom - FRAME_H + FOOT_OFFSET - 8, topW + 24, window.innerHeight - FRAME_H + FOOT_OFFSET - 4);
+        const p = typeof climbState.progress === 'number' ? clamp(climbState.progress, 0, 1) : climbState.dir === 'down' ? 0.25 : 0.65;
+        const wy = climbState.dir === 'down' ? topW + (botW - topW) * p : botW + (topW - botW) * p;
         applyPos(wx, wy, true);
       } else {
         const gx = clamp(lr.left + lr.width * climbState.ratioX - FRAME_W / 2, -((FRAME_W - SIZE) / 2) + 4, window.innerWidth - FRAME_W + ((FRAME_W - SIZE) / 2) - 4);
@@ -2754,10 +2882,14 @@
       return;
     }
     if (!currentPerch || mode !== 'idle') return;
+    if (!currentPerch.isConnected) {
+      currentPerch = null;
+      return;
+    }
     const r = currentPerch.getBoundingClientRect();
-    if (r.top < 16 || r.top > window.innerHeight + 16) return;
     const p = getPerchCoords(currentPerch, perchRatioX);
-    applyPos(p.x, p.y);
+    const offscreen = r.top < 16 || r.top > window.innerHeight - 16;
+    applyPos(p.x, p.y, offscreen, offscreen);
   };
 
   const onHover = (e) => {
@@ -2840,7 +2972,7 @@
         send('face', 0);
         mode = 'idle';
         // Brief curious pause looking up at the ledge before climbing onto it!
-        window.setTimeout(() => {
+        scheduleTemp(() => {
           if (!destroyed && mode === 'idle' && !paused && Date.now() >= userPlayUntil) grabAndClimb(lowest, null, 0.5);
           scheduleNext();
         }, 280);
@@ -2850,7 +2982,7 @@
   };
 
   iframe.addEventListener('load', () => {
-    window.setTimeout(() => {
+    scheduleTemp(() => {
       if (destroyed) return;
       if (!isMobile()) {
         walkToNearestAndClimb();
@@ -3052,34 +3184,47 @@
       iframe.style.height = `${FRAME_H}px`;
       send('setZoom', Number(EFFECTIVE_ZOOM));
       if (mode === 'hide' && hideState) {
-        applyHideTransformAndClip(hideState.el, hideState.side, hideState.ratio, 1);
-      } else if (mode === 'swing' && swingHostEl instanceof Element) {
-        const lr = swingHostEl.getBoundingClientRect();
-        const pad = Math.max(24, Math.min(lr.width * 0.32, Math.round(getBodyPx() * 0.56)));
-        const gx = clamp(lr.left + lr.width * swingRatioX, lr.left + pad, Math.max(lr.left + pad, lr.right - pad));
-        const ax = gx - FRAME_W / 2;
-        const ay = lr.bottom - getGripScreenY(1.30);
-        applyPos(ax, ay, true);
-        applyCardCutoutClip(ax, ay, lr, 1, swingHostEl);
-      } else if ((mode === 'hang' || mode === 'climb') && climbState && climbState.el instanceof Element) {
-        const lr = climbState.el.getBoundingClientRect();
-        if (climbState.sideEdge) {
-          const bp = getBodyPx();
-          const wx =
-            climbState.sideEdge === 'left'
-              ? lr.left - FRAME_W / 2 - Math.round(bp * 0.44)
-              : lr.right - FRAME_W / 2 + Math.round(bp * 0.44);
-          const wy =
-            climbState.dir === 'down'
-              ? lr.top - FRAME_H + FOOT_OFFSET + Math.round(bp * 0.34)
-              : lr.top - FRAME_H + FOOT_OFFSET + Math.round(bp * 0.55);
-          applyPos(wx, wy, true);
+        if (!hideState.el?.isConnected) {
+          clearHideClip();
+          mode = 'idle';
         } else {
-          const gx = clamp(lr.left + lr.width * climbState.ratioX - FRAME_W / 2, -((FRAME_W - SIZE) / 2) + 4, window.innerWidth - FRAME_W + ((FRAME_W - SIZE) / 2) - 4);
-          const gy = climbState.phase === 'hang'
-            ? clamp(lr.top - getGripScreenY(1.24), -FRAME_H * 0.3, window.innerHeight - FRAME_H + FOOT_OFFSET - 4)
-            : lr.top - FRAME_H + FOOT_OFFSET;
-          applyPos(gx, gy, true);
+          applyHideTransformAndClip(hideState.el, hideState.side, hideState.ratio, 1);
+        }
+      } else if (mode === 'swing' && swingHostEl instanceof Element) {
+        if (!swingHostEl.isConnected) {
+          stopMotion();
+        } else {
+          const lr = swingHostEl.getBoundingClientRect();
+          const pad = Math.max(24, Math.min(lr.width * 0.32, Math.round(getBodyPx() * 0.56)));
+          const gx = clamp(lr.left + lr.width * swingRatioX, lr.left + pad, Math.max(lr.left + pad, lr.right - pad));
+          const ax = gx - FRAME_W / 2;
+          const ay = lr.bottom - getGripScreenY(1.30);
+          applyPos(ax, ay, true);
+          applyCardCutoutClip(ax, ay, lr, 1, swingHostEl);
+        }
+      } else if ((mode === 'hang' || mode === 'climb') && climbState && climbState.el instanceof Element) {
+        if (!climbState.el.isConnected) {
+          stopMotion();
+        } else {
+          const lr = climbState.el.getBoundingClientRect();
+          if (climbState.sideEdge) {
+            const bp = getBodyPx();
+            const wx =
+              climbState.sideEdge === 'left'
+                ? lr.left - FRAME_W / 2 - Math.round(bp * 0.44)
+                : lr.right - FRAME_W / 2 + Math.round(bp * 0.44);
+            const topW = lr.top - FRAME_H + FOOT_OFFSET + Math.round(bp * 0.24);
+            const botW = clamp(lr.bottom - FRAME_H + FOOT_OFFSET - 8, topW + 24, window.innerHeight - FRAME_H + FOOT_OFFSET - 4);
+            const p = typeof climbState.progress === 'number' ? clamp(climbState.progress, 0, 1) : climbState.dir === 'down' ? 0.25 : 0.65;
+            const wy = climbState.dir === 'down' ? topW + (botW - topW) * p : botW + (topW - botW) * p;
+            applyPos(wx, wy, true);
+          } else {
+            const gx = clamp(lr.left + lr.width * climbState.ratioX - FRAME_W / 2, -((FRAME_W - SIZE) / 2) + 4, window.innerWidth - FRAME_W + ((FRAME_W - SIZE) / 2) - 4);
+            const gy = climbState.phase === 'hang'
+              ? clamp(lr.top - getGripScreenY(1.24), -FRAME_H * 0.3, window.innerHeight - FRAME_H + FOOT_OFFSET - 4)
+              : lr.top - FRAME_H + FOOT_OFFSET;
+            applyPos(gx, gy, true);
+          }
         }
       } else {
         applyPos(anchorCx - FRAME_W / 2, anchorFootY - (FRAME_H - FOOT_OFFSET));
@@ -3091,7 +3236,7 @@
       return SIZE;
     },
     syncBg: () => {
-      const sample = hideState
+      const sample = hideState?.el?.isConnected
         ? (() => {
             const hr = hideState.el.getBoundingClientRect();
             const sampleEl = hideState.el.querySelector('img') || hideState.el;
@@ -3101,7 +3246,7 @@
             return syncEnvironmentLight(sampleEl, sr, px, py);
           })()
         : (() => {
-            const s = sampleBehindCenter(currentPerch || document.body, perchRatioX);
+            const s = sampleBehindCenter(currentPerch?.isConnected ? currentPerch : document.body, perchRatioX);
             send('envLight', { r: s.r / 255, g: s.g / 255, b: s.b / 255, lum: s.lum });
             return s;
           })();
@@ -3123,11 +3268,24 @@
       paused = true;
       hideSeq++;
       clearTimeout(autoTimer);
+      clearTimeout(camoTimer);
+      const wasHide = mode === 'hide' && Boolean(hideState);
       stopMotion();
-      send('sit');
+      if (wasHide) {
+        mode = 'hide';
+      } else {
+        send('sit');
+      }
     },
     resume: () => {
       paused = false;
+      if (mode === 'hide' && hideState) {
+        camoTimer = window.setTimeout(() => {
+          if (!destroyed && !paused && mode === 'hide') popOutFromHide('Aha! Peekaboo!');
+        }, 1800);
+        scheduleNext();
+        return;
+      }
       scheduleNext();
       autonomousTick();
     },

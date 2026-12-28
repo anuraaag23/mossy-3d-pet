@@ -1,6 +1,10 @@
 import type { MoodLabel, NeedsState, PersonalityTraits, PetAction } from '../core/types';
-import { pick } from '../core/math';
 import { BehaviorBrain, getTimeBand, type BondStats } from './BehaviorBrain';
+
+function pickWithRng<T>(items: readonly T[], rng: () => number): T {
+  const idx = Math.min(items.length - 1, Math.max(0, Math.floor(rng() * items.length)));
+  return items[idx] as T;
+}
 
 export interface AiDecision {
   action: PetAction;
@@ -57,18 +61,20 @@ export class PersonalityAI {
     walkLimitX: number,
     rng: () => number = Math.random,
   ): AiDecision {
-    const candidates: Array<{ weight: number; make: () => AiDecision }> = [
+    const candidates: Array<{ action: PetAction; weight: number; make: () => AiDecision }> = [
       {
+        action: 'walk',
         weight: 0.55,
         make: () => ({
           action: 'walk',
           duration: 4.5 + rng() * 2.5,
           targetX: (rng() * 2 - 1) * Math.max(0.8, walkLimitX),
           targetZ: (rng() * 1.4 - 0.7),
-          line: rng() < 0.32 ? pick(['Exploring!', 'Ooh, what is over here?', 'Strolling around...']) : undefined,
+          line: rng() < 0.32 ? pickWithRng(['Exploring!', 'Ooh, what is over here?', 'Strolling around...'], rng) : undefined,
         }),
       },
       {
+        action: 'run',
         weight: 0.25 * traits.playful,
         make: () => ({
           action: 'run',
@@ -80,22 +86,25 @@ export class PersonalityAI {
         }),
       },
       {
+        action: 'curious',
         weight: 0.38 * traits.curious,
         make: () => ({
           action: 'curious',
           duration: 3.6,
-          line: rng() < 0.5 ? pick(['What are you up to?', 'I see you!', 'Hmm?']) : undefined,
+          line: rng() < 0.5 ? pickWithRng(['What are you up to?', 'I see you!', 'Hmm?'], rng) : undefined,
         }),
       },
       {
+        action: 'wave',
         weight: 0.22 * traits.affectionate,
         make: () => ({
           action: 'wave',
           duration: 2.3,
-          line: rng() < 0.55 ? pick(['Hey friend!', 'Hi hi!']) : undefined,
+          line: rng() < 0.55 ? pickWithRng(['Hey friend!', 'Hi hi!'], rng) : undefined,
         }),
       },
       {
+        action: 'sit',
         weight: 0.22 * traits.lazy,
         make: () => ({
           action: 'sit',
@@ -104,6 +113,7 @@ export class PersonalityAI {
         }),
       },
       {
+        action: 'stretch',
         weight: 0.20,
         make: () => ({
           action: 'stretch',
@@ -112,6 +122,7 @@ export class PersonalityAI {
         }),
       },
       {
+        action: 'scratch',
         weight: 0.16,
         make: () => ({
           action: 'scratch',
@@ -120,22 +131,25 @@ export class PersonalityAI {
         }),
       },
       {
+        action: 'wink',
         weight: 0.28 * traits.playful,
         make: () => ({
           action: 'wink',
           duration: 1.5,
-          line: rng() < 0.5 ? pick(['Boop!', 'Play with me!', 'Hehe!']) : undefined,
+          line: rng() < 0.5 ? pickWithRng(['Boop!', 'Play with me!', 'Hehe!'], rng) : undefined,
         }),
       },
       {
+        action: 'giggle',
         weight: 0.24 * traits.playful,
         make: () => ({
           action: 'giggle',
           duration: 1.8,
-          line: rng() < 0.45 ? pick(['Teehee!', 'I feel silly!']) : undefined,
+          line: rng() < 0.45 ? pickWithRng(['Teehee!', 'I feel silly!'], rng) : undefined,
         }),
       },
       {
+        action: 'peekaboo',
         weight: 0.18 * traits.playful,
         make: () => ({
           action: 'peekaboo',
@@ -144,6 +158,7 @@ export class PersonalityAI {
         }),
       },
       {
+        action: 'clap',
         weight: 0.16 * traits.playful,
         make: () => ({
           action: 'clap',
@@ -152,6 +167,7 @@ export class PersonalityAI {
         }),
       },
       {
+        action: 'play',
         weight: 0.18 * traits.playful * (needs.energy > 0.3 ? 1 : 0.15),
         make: () => ({
           action: 'play',
@@ -161,6 +177,7 @@ export class PersonalityAI {
         }),
       },
       {
+        action: 'sing',
         weight: needs.fun > 0.55 ? 0.20 : 0.04,
         make: () => ({
           action: 'sing',
@@ -169,6 +186,7 @@ export class PersonalityAI {
         }),
       },
       {
+        action: 'yawn',
         weight: needs.energy < 0.55 ? 0.28 : 0.08,
         make: () => ({
           action: 'yawn',
@@ -178,14 +196,16 @@ export class PersonalityAI {
       },
       // Need-driven high priority urges
       {
+        action: 'beg',
         weight: needs.hunger > 0.55 ? needs.hunger * 3.0 : 0,
         make: () => ({
           action: 'beg',
           duration: 4.0,
-          line: pick(['Tummy rumble... cookie?', 'Snack time maybe?']),
+          line: pickWithRng(['Tummy rumble... cookie?', 'Snack time maybe?'], rng),
         }),
       },
       {
+        action: 'sleep',
         weight: needs.energy < 0.28 ? (1 - needs.energy) * 3.2 : 0,
         make: () => ({
           action: 'sleep',
@@ -194,6 +214,7 @@ export class PersonalityAI {
         }),
       },
       {
+        action: 'beg',
         weight: needs.love < 0.38 ? 1.8 : 0,
         make: () => ({
           action: 'beg',
@@ -202,6 +223,7 @@ export class PersonalityAI {
         }),
       },
       {
+        action: 'play',
         weight: needs.fun < 0.4 && needs.energy > 0.25 ? 1.4 : 0,
         make: () => ({
           action: 'play',
@@ -212,12 +234,11 @@ export class PersonalityAI {
       },
     ];
 
-    // Penalize immediate repetition to keep behavior natural
-    const weighted = candidates.map((c) => {
-      const sample = c.make();
-      const mult = sample.action === this.lastAction ? 0.2 : 1.0;
-      return { w: c.weight * mult, d: sample };
-    });
+    // Penalize immediate repetition and evaluate make() ONLY for the chosen candidate (strict seeded RNG!)
+    const weighted = candidates.map((c) => ({
+      w: c.weight * (c.action === this.lastAction ? 0.2 : 1.0),
+      make: c.make,
+    }));
 
     const total = weighted.reduce((acc, item) => acc + item.w, 0);
     if (total <= 0) {
@@ -229,11 +250,12 @@ export class PersonalityAI {
     for (const item of weighted) {
       r -= item.w;
       if (r <= 0 && item.w > 0) {
-        this.lastAction = item.d.action;
-        return item.d;
+        const picked = item.make();
+        this.lastAction = picked.action;
+        return picked;
       }
     }
-    const fallback = weighted[0]!.d;
+    const fallback = weighted[0]!.make();
     this.lastAction = fallback.action;
     return fallback;
   }

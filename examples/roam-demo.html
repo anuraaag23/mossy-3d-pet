@@ -673,8 +673,12 @@
         document.getElementById('card-1-copy').textContent = p.c1Copy;
         document.getElementById('card-2-title').textContent = p.c2Title;
         document.getElementById('card-2-copy').textContent = p.c2Copy;
-        document.getElementById('photo-1').src = p.svg;
+        const photoImg = document.getElementById('photo-1');
+        photoImg.src = p.svg;
         window.MossyRoamer?.syncBg();
+        if (typeof photoImg.decode === 'function') {
+          photoImg.decode().then(() => window.MossyRoamer?.syncBg()).catch(() => {});
+        }
       }
 
       let slideIdx = 0;
@@ -706,7 +710,7 @@
 
     <!-- One-line drop-in roaming mascot! Point data-mossy-src to your deployed dist/ URL -->
     <script
-      src="http://localhost:5173/mossy-roamer.js?v=20261228b"
+      src="http://localhost:5173/mossy-roamer.js?v=20261228d"
       data-mossy-src="http://localhost:5173/"
       data-color="Lime"
       data-size="148"

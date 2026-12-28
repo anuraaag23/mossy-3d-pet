@@ -670,3 +670,26 @@ describe('AnimationStateMachine sideways card-edge climb poses', () => {
     expect(poseDown.mouthRound).toBeGreaterThan(poseUp.mouthRound);
   });
 });
+
+describe('PersonalityAI seeded determinism & JumpPhysics flip clamping', () => {
+  it('produces identical decisions and lines for identical seeded RNGs', () => {
+    const needs = defaultNeeds();
+    const traits = { playful: 1, curious: 1, affectionate: 1, lazy: 1, foodie: 1 };
+    const ai1 = new PersonalityAI();
+    const ai2 = new PersonalityAI();
+    const rng1 = createSeededRandom(42);
+    const rng2 = createSeededRandom(42);
+    const seq1 = Array.from({ length: 25 }, () => ai1.chooseNext(needs, traits, 2, rng1));
+    const seq2 = Array.from({ length: 25 }, () => ai2.chooseNext(needs, traits, 2, rng2));
+    expect(seq1).toEqual(seq2);
+  });
+
+  it('holds upright 2π angle smoothly when external flip phase finishes instead of snapping to 0', () => {
+    const jp = new JumpPhysics();
+    jp.setExternalPhase('fall', 0.2, true);
+    for (let i = 0; i < 30; i++) jp.step({ dt: 0.02, posY: 0.5, velY: -3, carrying: false });
+    expect(jp.flipAngle(-1)).toBeCloseTo(-Math.PI * 2, 4);
+    jp.setExternalPhase('land', 0.2, false);
+    expect(jp.flipAngle(-1)).toBe(0);
+  });
+});

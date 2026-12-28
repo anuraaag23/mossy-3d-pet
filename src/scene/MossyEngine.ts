@@ -2592,7 +2592,7 @@ export class MossyEngine {
         this.running = false;
         this.roamWalking = true;
         this.hasMoveTarget = false;
-        this.startAction('walk', 8.0);
+        this.startAction('walk', 600.0);
       } else {
         this.roamWalking = false;
         if (this.act === 'walk') this.startAction('idle', 0);
@@ -2640,7 +2640,7 @@ export class MossyEngine {
       return;
     }
     if (cmd === 'reveal') {
-      const p = (data.arg ?? {}) as { line?: string; color?: FurColorName };
+      const p = (data.arg ?? {}) as { line?: string; color?: FurColorName; silent?: boolean };
       this.roamPeek = 'none';
       this.customColorActive = false;
       if (p.color && p.color in FUR_PALETTES) {
@@ -2649,11 +2649,13 @@ export class MossyEngine {
       this.syncColorTargets();
       this.colorMorphActive = true;
       this.hudTimer = 0;
-      this.startAction('wave', 1.7);
-      this.softBody.addSquashVelocity(5.2);
-      this.emitFx('✦', '#fde047', 3);
-      this.sound.playGiggle();
-      this.say(p.line || 'Ta-da! Peekaboo!', 2.0);
+      if (!p.silent) {
+        this.startAction('wave', 1.7);
+        this.softBody.addSquashVelocity(5.2);
+        this.emitFx('✦', '#fde047', 3);
+        this.sound.playGiggle();
+        this.say(p.line || 'Ta-da! Peekaboo!', 2.0);
+      }
       return;
     }
     if (cmd === 'roamJump') {
@@ -3611,6 +3613,14 @@ export class MossyEngine {
             this.pos.z - Math.sin(this.faceYaw) * spread * f.side + fw.z * (reach + 0.14 + pushZ),
           );
           f.yaw = this.faceYaw;
+          if (idx === 0) {
+            this.roamStepTimer -= dt;
+            if (this.roamStepTimer <= 0) {
+              this.roamStepTimer = 0.38;
+              this.softBody.addSquashVelocity(-0.28);
+              this.sound.playFootstep(0.32);
+            }
+          }
         } else if (this.roamGrab === 'hang') {
           // Gentle kicking/dangling feet while hanging onto text edge!
           f.step = null;
@@ -3978,16 +3988,20 @@ export class MossyEngine {
                 : 0;
       const flipSwingX = isFlippingNow ? flipSin * (this.hostBubble ? 42 : 96) : 0;
       const bubbleScale = isFlippingNow ? 1.04 + Math.abs(Math.sin(this.lastFlipAngle * 0.5)) * 0.1 : jp === 'apex' ? 1.08 : jp === 'recover' ? 0.94 : 1.0;
-      // Rotate upside-down with Mossy on backflips; tilt playfully on corner peeks & leans
+      // Rotate upside-down with Mossy on backflips; tilt playfully on corner peeks, side-climbs & leans
       const bubbleTiltDeg = isFlippingNow
         ? (this.lastFlipAngle * 180) / Math.PI
         : this.roamGrab === 'swing'
           ? clamp((this.roamSwingAngle * 180) / Math.PI * 0.48, -14, 14)
-          : this.roamPeek === 'left'
-            ? -10
-            : this.roamPeek === 'right'
-              ? 10
-              : clamp(this.softBody.tiltZ.value * 24, -8, 8);
+          : this.roamGrab === 'sideUpLeft' || this.roamGrab === 'sideDownLeft'
+            ? -8
+            : this.roamGrab === 'sideUpRight' || this.roamGrab === 'sideDownRight'
+              ? 8
+              : this.roamPeek === 'left'
+                ? -10
+                : this.roamPeek === 'right'
+                  ? 10
+                  : clamp(this.softBody.tiltZ.value * 24, -8, 8);
       const hasTallHat =
         this.outfit === 'santahat' ||
         this.outfit === 'partyhat' ||
