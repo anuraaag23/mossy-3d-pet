@@ -690,8 +690,8 @@ export class AnimationStateMachine {
       target.leanZ = sway * 0.10;
       target.headTiltZ = sway * 0.06;
       target.headNod = -0.22;
-      target.handTargetL = [-0.62, 0.98, 0.62];
-      target.handTargetR = [0.62, 0.98, 0.62];
+      target.handTargetL = [-0.78, 1.24, 0.14];
+      target.handTargetR = [0.78, 1.24, 0.14];
       target.handCurlL = 0.88;
       target.handCurlR = 0.88;
       target.browLift = 0.22;

@@ -289,9 +289,9 @@ export class ClothPatch {
         const oy = this.prevPos[i3 + 1]!;
         const oz = this.prevPos[i3 + 2]!;
 
-        const vx = Math.max(-0.22, Math.min(0.22, (px - ox) * dampMul));
-        const vy = Math.max(-0.22, Math.min(0.22, (py - oy) * dampMul));
-        const vz = Math.max(-0.22, Math.min(0.22, (pz - oz) * dampMul));
+        const vx = Math.max(-0.42, Math.min(0.42, (px - ox) * dampMul));
+        const vy = Math.max(-0.42, Math.min(0.42, (py - oy) * dampMul));
+        const vz = Math.max(-0.42, Math.min(0.42, (pz - oz) * dampMul));
 
         const flutter = Math.sin(options.time * 4.8 + i * 0.7) * 0.55 + 0.45;
         const fx = options.wind.x * (0.65 + flutter * 0.9);

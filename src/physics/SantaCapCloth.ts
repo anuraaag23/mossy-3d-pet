@@ -406,9 +406,9 @@ export class SantaCapCloth {
         const px = this.pos[i3]!;
         const py = this.pos[i3 + 1]!;
         const pz = this.pos[i3 + 2]!;
-        const vx = Math.max(-0.24, Math.min(0.24, (px - this.prevPos[i3]!) * dampMul));
-        const vy = Math.max(-0.24, Math.min(0.24, (py - this.prevPos[i3 + 1]!) * dampMul));
-        const vz = Math.max(-0.24, Math.min(0.24, (pz - this.prevPos[i3 + 2]!) * dampMul));
+        const vx = Math.max(-0.42, Math.min(0.42, (px - this.prevPos[i3]!) * dampMul));
+        const vy = Math.max(-0.42, Math.min(0.42, (py - this.prevPos[i3 + 1]!) * dampMul));
+        const vz = Math.max(-0.42, Math.min(0.42, (pz - this.prevPos[i3 + 2]!) * dampMul));
 
         const ringNorm = i === this.tipIndex ? 1.0 : Math.floor(i / this.segs) / this.rings;
         // Soft internal fleece stiffness near the rim fades away rapidly so the drooping tail swings freely
@@ -517,11 +517,11 @@ export class SantaCapCloth {
         for (let rB = rA + 2; rB <= this.rings; rB++) {
           const isTip = rB === this.rings;
           const bLimit = isTip ? 1 : this.segs;
-          for (let sA = 0; sA < this.segs; sA += 2) {
+          for (let sA = 0; sA < this.segs; sA++) {
             const i = rA * this.segs + sA;
             const i3 = i * 3;
             const wi = this.invMass[i]!;
-            for (let sB = 0; sB < bLimit; sB += 2) {
+            for (let sB = 0; sB < bLimit; sB++) {
               const j = isTip ? this.tipIndex : rB * this.segs + sB;
               const j3 = j * 3;
               const dx = this.pos[j3]! - this.pos[i3]!;

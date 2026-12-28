@@ -23,6 +23,7 @@ export interface FurSharedUniforms {
   uTime: { value: number };
   uSway: { value: THREE.Vector3 };
   uWind: { value: THREE.Vector3 };
+  uGravityDir: { value: THREE.Vector3 };
   uKeyDir: { value: THREE.Vector3 };
   uRimDir: { value: THREE.Vector3 };
   uBaseCol: { value: THREE.Color };
@@ -74,6 +75,7 @@ attribute vec3 aFixedCol;
 uniform float uTime;
 uniform vec3 uSway;
 uniform vec3 uWind;
+uniform vec3 uGravityDir;
 uniform vec3 uBaseCol;
 uniform vec3 uDeepCol;
 uniform vec3 uMidCol;
@@ -112,7 +114,9 @@ void main() {
     cos(uTime * 1.6 + phase * 1.1)
   ) * (0.042 + 0.025 * aLayer);
 
-  vec3 grav = vec3(0.0, -0.78 * (1.0 - 0.65 * step(1.5, aLayer)), 0.0);
+  // World-space gravity transformed into rig-local space for body fur so strands droop downward during flips & swings!
+  vec3 gravDir = aLayer < 0.75 ? uGravityDir : vec3(0.0, -1.0, 0.0);
+  vec3 grav = gravDir * (0.78 * (1.0 - 0.65 * step(1.5, aLayer)));
   // Gently loft upper-crown & shoulder fur outward so Mossy forms a plush rounded apple/barrel dome (not a cone)
   if (aLayer < 0.75) {
     float upperLoft = smoothstep(-0.08, 0.72, rootDeformed.y) * (1.0 - smoothstep(0.72, 1.05, rootDeformed.y) * 0.45);
@@ -312,6 +316,7 @@ export class FurEngine {
       uTime: { value: 0 },
       uSway: { value: new THREE.Vector3(0, 0, 0) },
       uWind: { value: new THREE.Vector3(0.08, 0, 0.03) },
+      uGravityDir: { value: new THREE.Vector3(0, -1, 0) },
       uKeyDir: { value: new THREE.Vector3(0.45, 0.72, 0.52).normalize() },
       uRimDir: { value: new THREE.Vector3(-0.38, 0.55, -0.74).normalize() },
       uBaseCol: { value: new THREE.Color(initialPalette.base) },

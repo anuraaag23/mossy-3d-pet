@@ -3284,6 +3284,9 @@ export class MossyEngine {
     this.tuftGroup.rotation.set(this.sway.z * 0.36, 0, -this.sway.x * 0.45);
 
     this.pet.updateMatrixWorld(true);
+    // Transform world gravity (0, -1, 0) into rig-local space so body fur physically droops downward during flips & swings!
+    this.rig.getWorldQuaternion(this.tmpInvQuat).invert();
+    this.fur.uniforms.uGravityDir.value.set(0, -1, 0).applyQuaternion(this.tmpInvQuat).normalize();
 
     // 3D cry tear spray, floor splash micro-droplets, expanding puddle ripples, and sob mist puffs
     if (pose.cryAmount > 0.08) {
@@ -3323,40 +3326,59 @@ export class MossyEngine {
     if (this.act === 'eat') {
       const p = clamp((this.simTime - this.actStart) / Math.max(0.6, this.actUntil - this.actStart), 0, 1);
       if (p < 0.28) {
-        // Parabolic gravity toss arcing smoothly into Mossy's waiting hands/mouth
-        const t = p / 0.28;
-        this.cookieMesh.visible = true;
-        this.cookieMesh.scale.setScalar(1.0);
+        // Real ballistic gravity toss solving exact launch velocity into Mossy's waiting hands/mouth
+        const tossDur = 0.28;
+        const u = p / tossDur;
+        const gY = -14.5;
         const startPos = this.pos
           .clone()
           .addScaledVector(mouthRt, 1.15)
           .addScaledVector(mouthFw, 1.55)
           .add(new THREE.Vector3(0, 1.75, 0));
-        this.cookieMesh.position.lerpVectors(startPos, mouthWorld, t);
-        this.cookieMesh.position.y += Math.sin(t * Math.PI) * 0.72;
-        this.cookieMesh.rotation.set(t * 7.5, t * 4.2, t * 9.0);
+        const dx = mouthWorld.x - startPos.x;
+        const dy = mouthWorld.y - startPos.y;
+        const dz = mouthWorld.z - startPos.z;
+        const vy0 = (dy - 0.5 * gY * tossDur * tossDur) / tossDur;
+        const t = u * tossDur;
+        this.cookieMesh.visible = true;
+        this.cookieMesh.scale.setScalar(1.0);
+        this.cookieMesh.position.set(
+          startPos.x + dx * u,
+          startPos.y + vy0 * t + 0.5 * gY * t * t,
+          startPos.z + dz * u,
+        );
+        this.cookieMesh.rotation.set(u * 7.5, u * 4.2, u * 9.0);
       } else if (p < 0.76) {
         this.cookieMesh.visible = true;
-        const holdBob = Math.sin((p - 0.28) * Math.PI * 12) * 0.035;
-        this.cookieMesh.position.copy(mouthWorld).addScaledVector(mouthFw, 0.08);
-        this.cookieMesh.position.y += holdBob;
-        this.cookieMesh.rotation.set(0.32, this.faceYaw + 0.2, Math.sin(p * 30) * 0.14);
+        const handLW = this.arms[0].hand.getWorldPosition(this.tmpVecA);
+        const handRW = this.arms[1].hand.getWorldPosition(this.tmpVecB);
+        const gripMidX = (handLW.x + handRW.x) * 0.5;
+        const gripMidY = (handLW.y + handRW.y) * 0.5;
+        const gripMidZ = (handLW.z + handRW.z) * 0.5;
+        const chewBob = Math.sin((p - 0.28) * Math.PI * 12) * 0.025;
+        // Anchor cookie between both hands pulled smoothly up toward the mouth while chewing
+        this.cookieMesh.position.set(
+          gripMidX * 0.55 + mouthWorld.x * 0.45 + mouthFw.x * 0.06,
+          gripMidY * 0.55 + mouthWorld.y * 0.45 + chewBob,
+          gripMidZ * 0.55 + mouthWorld.z * 0.45 + mouthFw.z * 0.06,
+        );
+        this.cookieMesh.rotation.set(0.32, this.faceYaw + 0.22, Math.sin(p * 30) * 0.14);
 
         if (this.bitesTaken < 1 && p >= 0.28) {
           this.bitesTaken = 1;
-          this.cookieMesh.scale.setScalar(0.76);
+          this.cookieMesh.scale.set(0.84, 0.72, 0.88);
           this.sound.playCrunch(0, 0.16);
           this.spawnCookieCrumbs(mouthWorld, 6);
           this.softBody.addSquashVelocity(-1.8);
         } else if (this.bitesTaken < 2 && p >= 0.48) {
           this.bitesTaken = 2;
-          this.cookieMesh.scale.setScalar(0.46);
+          this.cookieMesh.scale.set(0.58, 0.46, 0.72);
           this.sound.playCrunch(0, 0.14);
           this.spawnCookieCrumbs(mouthWorld, 6);
           this.softBody.addSquashVelocity(-1.5);
         } else if (this.bitesTaken < 3 && p >= 0.68) {
           this.bitesTaken = 3;
-          this.cookieMesh.scale.setScalar(0.18);
+          this.cookieMesh.scale.set(0.28, 0.22, 0.42);
           this.sound.playCrunch(0, 0.12);
           this.spawnCookieCrumbs(mouthWorld, 6);
           this.softBody.addSquashVelocity(-1.6);
@@ -3420,7 +3442,7 @@ export class MossyEngine {
       p.sprite.position.y = Math.max(MOSSY_METRICS.FLOOR_Y + 0.1, p.sprite.position.y);
       const grow = 0.48 + u * 0.72;
       p.sprite.scale.set(grow * 1.4, grow * 0.75, 1);
-      p.sprite.material.opacity = 0.56 * (1 - u) * (1 - u);
+      p.sprite.material.opacity = 0.34 * (1 - u) * (1 - u);
     }
 
     // Grounded legs + alternating IK stepping
@@ -3520,9 +3542,9 @@ export class MossyEngine {
           f.step = null;
           const hideSide = this.roamPeek === 'left' ? 1 : -1;
           f.pos.set(
-            this.pos.x + Math.cos(this.faceYaw) * (hideSide * 0.68 + f.side * 0.08),
+            this.pos.x + Math.cos(this.faceYaw) * (hideSide * 0.42 + f.side * 0.08),
             ankleY + 0.14,
-            this.pos.z - Math.sin(this.faceYaw) * (hideSide * 0.68 + f.side * 0.08) - 0.18,
+            this.pos.z - Math.sin(this.faceYaw) * (hideSide * 0.42 + f.side * 0.08) - 0.22,
           );
           f.yaw = this.faceYaw;
         } else if (isSwinging) {
@@ -3659,7 +3681,8 @@ export class MossyEngine {
     // Collision-aware arms: hands NEVER clip through Mossy's stomach or eyes!
     // During bottom-card swing, lock both fists to exact fixed world grip points (±SWING_GRIP_X, SWING_GRIP_Y, SWING_GRIP_Z)
     // and stretch each arm independently so the outer arm pulls taut while the inner elbow bends naturally!
-    const shoulderLift = isSwinging ? 0.28 : 0;
+    const isHanging = this.roamGrab === 'hang';
+    const shoulderLift = isSwinging ? 0.28 : isHanging ? 0.22 : 0;
     const armCapsules: CapsuleProxy[] = [];
     this.arms.forEach((arm, idx) => {
       const shLocal = new THREE.Vector3(
@@ -3686,14 +3709,22 @@ export class MossyEngine {
         if (idx === 0) this.swingArmStretchL = targetStretch;
         else this.swingArmStretchR = targetStretch;
       } else {
+        rawTarget = idx === 0 ? pose.handTargetL : pose.handTargetR;
+        const desiredStretch = isHanging
+          ? clamp(
+              (shLocal.distanceTo(new THREE.Vector3(rawTarget[0], rawTarget[1], rawTarget[2])) + 0.02) /
+                (MOSSY_METRICS.ARM_UPPER_LEN + MOSSY_METRICS.ARM_FORE_LEN),
+              1.0,
+              1.76,
+            )
+          : 1.0;
         if (idx === 0) {
-          this.swingArmStretchL += (1.0 - this.swingArmStretchL) * Math.min(1, dt * 10);
+          this.swingArmStretchL += (desiredStretch - this.swingArmStretchL) * Math.min(1, dt * 10);
           targetStretch = this.swingArmStretchL;
         } else {
-          this.swingArmStretchR += (1.0 - this.swingArmStretchR) * Math.min(1, dt * 10);
+          this.swingArmStretchR += (desiredStretch - this.swingArmStretchR) * Math.min(1, dt * 10);
           targetStretch = this.swingArmStretchR;
         }
-        rawTarget = idx === 0 ? pose.handTargetL : pose.handTargetR;
       }
       const armStretch = targetStretch;
       const effUpperLen = MOSSY_METRICS.ARM_UPPER_LEN * armStretch;

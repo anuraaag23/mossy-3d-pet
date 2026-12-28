@@ -394,6 +394,61 @@ export class CollisionWorld {
       normal = { x: 0, y: 1, z: 0 };
     }
 
+    // Second torso + eye/nose re-projection pass so pushing out of an arm/leg capsule never shoves cloth back inside body/face
+    if (this.armCapsules.length > 0 || this.legCapsules.length > 0) {
+      tmpA.set(wx, wy, wz).applyMatrix4(invRigMatrix);
+      const reBody = this.resolveTorsoLocal({ x: tmpA.x, y: tmpA.y, z: tmpA.z }, margin);
+      if (reBody.collided) {
+        collided = true;
+        penetration = Math.max(penetration, reBody.penetration);
+        tmpA.set(reBody.position.x, reBody.position.y, reBody.position.z).applyMatrix4(rigMatrix);
+        wx = tmpA.x;
+        wy = tmpA.y;
+        wz = tmpA.z;
+        normal = reBody.normal;
+      }
+      tmpA.set(wx, wy, wz).applyMatrix4(invRigMatrix);
+      let rlx = tmpA.x;
+      let rly = tmpA.y;
+      let rlz = tmpA.z;
+      let reFaceHit = false;
+      for (const side of [-1, 1]) {
+        const ex = MOSSY_METRICS.EYE_X * side;
+        const ey = MOSSY_METRICS.EYE_Y;
+        const ez = MOSSY_METRICS.EYE_Z;
+        const dx = rlx - ex;
+        const dy = rly - ey;
+        const dz = rlz - ez;
+        const d = Math.hypot(dx, dy, dz);
+        const minD = MOSSY_METRICS.EYE_RADIUS + margin * 0.55;
+        if (d < minD && d > 1e-5) {
+          rlx = ex + (dx / d) * minD;
+          rly = ey + (dy / d) * minD;
+          rlz = ez + (dz / d) * minD;
+          reFaceHit = true;
+        }
+      }
+      const rndx = rlx;
+      const rndy = rly - MOSSY_METRICS.NOSE_Y;
+      const rndz = rlz - 0.90;
+      const rnd = Math.hypot(rndx, rndy, rndz);
+      const rnMin = 0.145 + margin * 0.5;
+      if (rnd < rnMin && rnd > 1e-5) {
+        rlx = (rndx / rnd) * rnMin;
+        rly = MOSSY_METRICS.NOSE_Y + (rndy / rnd) * rnMin;
+        rlz = 0.90 + (rndz / rnd) * rnMin;
+        reFaceHit = true;
+      }
+      if (reFaceHit) {
+        collided = true;
+        tmpA.set(rlx, rly, rlz).applyMatrix4(rigMatrix);
+        wx = tmpA.x;
+        wy = tmpA.y;
+        wz = tmpA.z;
+      }
+      if (wy < this.floorY + 0.02) wy = this.floorY + 0.02;
+    }
+
     return { position: { x: wx, y: wy, z: wz }, collided, normal, penetration };
   }
 

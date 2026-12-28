@@ -120,6 +120,9 @@
   let mode = 'idle'; // 'idle' | 'walk' | 'jump' | 'drag' | 'fall' | 'hide' | 'unhide' | 'hang' | 'climb' | 'swing'
   let hideState = null; // { el, side: 'top' | 'left' | 'right', ratio }
   let swingHostEl = null; // Active real card/element Mossy is currently hanging beneath
+  let swingRatioX = 0.5;
+  let currentSwingAngle = 0;
+  let climbState = null; // { el, ratioX, phase: 'hang' | 'climb' }
   let hideSeq = 0;
   let bubbleOffsetX = 0;
   let bubbleOffsetY = 0;
@@ -400,7 +403,21 @@
       const u = clamp(px !== undefined ? (px - originX) / useW : ratioX, 0, 1);
       const v = clamp(py !== undefined ? (py - originY) / useH : 0.5, 0, 1);
       const angMatch = bgImage.match(/linear-gradient\(\s*([-\d.]+)deg/i);
-      const deg = angMatch ? Number(angMatch[1]) : 180;
+      const kwMatch = bgImage.match(/linear-gradient\(\s*to\s+(top|bottom|left|right)(?:\s+(top|bottom|left|right))?/i);
+      let deg = 180;
+      if (angMatch) {
+        deg = Number(angMatch[1]);
+      } else if (kwMatch) {
+        const dirs = `${kwMatch[1]} ${kwMatch[2] || ''}`.trim().toLowerCase();
+        const kwMap = {
+          'top': 0, 'right': 90, 'bottom': 180, 'left': 270,
+          'top right': 45, 'right top': 45,
+          'bottom right': 135, 'right bottom': 135,
+          'bottom left': 225, 'left bottom': 225,
+          'top left': 315, 'left top': 315,
+        };
+        if (dirs in kwMap) deg = kwMap[dirs];
+      }
       const rad = ((deg - 90) * Math.PI) / 180;
       const dx = Math.cos(rad);
       const dy = Math.sin(rad);
@@ -629,9 +646,9 @@
     return true;
   };
 
-  // Exact card-rectangle cutout occlusion: hides ONLY the part of Mossy actually covered by the card/text box.
-  // Any part extending past a short card's bottom, a narrow card's side, or an upper corner stays visible AS IT IS!
-  const applyCardCutoutClip = (x, y, r, scale = 1) => {
+  // Exact rounded card-rectangle cutout occlusion: hides ONLY the part of Mossy actually covered by the card/text box,
+  // matching CSS border-radius curves smoothly while keeping every unhidden body part visible AS IT IS!
+  const applyCardCutoutClip = (x, y, r, scale = 1, el = null) => {
     if (scale <= 0.01) {
       iframe.style.clipPath = 'none';
       return;
@@ -640,15 +657,46 @@
     const cy = (r.top + r.bottom) * 0.5;
     const halfW = (r.right - r.left) * 0.5 * scale;
     const halfH = (r.bottom - r.top) * 0.5 * scale;
-    const cl = clamp(Math.round(cx - halfW - x), 0, FRAME_W);
-    const cr = clamp(Math.round(cx + halfW - x), 0, FRAME_W);
-    const ct = clamp(Math.round(cy - halfH - y), 0, FRAME_H);
-    const cb = clamp(Math.round(cy + halfH - y), 0, FRAME_H);
-    if (cr <= cl || cb <= ct) {
+    const l = cx - halfW - x;
+    const ri = cx + halfW - x;
+    const t = cy - halfH - y;
+    const b = cy + halfH - y;
+    if (ri <= 0 || l >= FRAME_W || b <= 0 || t >= FRAME_H || ri <= l || b <= t) {
       iframe.style.clipPath = 'none';
       return;
     }
-    iframe.style.clipPath = `polygon(evenodd, 0px 0px, ${FRAME_W}px 0px, ${FRAME_W}px ${FRAME_H}px, 0px ${FRAME_H}px, 0px 0px, ${cl}px ${ct}px, ${cl}px ${cb}px, ${cr}px ${cb}px, ${cr}px ${ct}px, ${cl}px ${ct}px)`;
+    const w = ri - l;
+    const h = b - t;
+    let rad = 0;
+    if (el instanceof Element) {
+      const parsed = parseFloat(getComputedStyle(el).borderTopLeftRadius || '0');
+      if (Number.isFinite(parsed) && parsed > 0) {
+        rad = Math.min(parsed * scale, w * 0.45, h * 0.45);
+      }
+    }
+    const pts = [];
+    const pushPt = (px, py) => pts.push(`${Math.round(clamp(px, 0, FRAME_W))}px ${Math.round(clamp(py, 0, FRAME_H))}px`);
+    if (rad < 2) {
+      pushPt(l, t);
+      pushPt(l, b);
+      pushPt(ri, b);
+      pushPt(ri, t);
+      pushPt(l, t);
+    } else {
+      const arc = (acx, acy, a0, a1) => {
+        for (let k = 0; k <= 4; k++) {
+          const ang = a0 + ((a1 - a0) * k) / 4;
+          pushPt(acx + Math.cos(ang) * rad, acy + Math.sin(ang) * rad);
+        }
+      };
+      // Counter-clockwise rounded rectangle hole matching CSS border-radius
+      arc(l + rad, t + rad, Math.PI * 1.5, Math.PI);
+      arc(l + rad, b - rad, Math.PI, Math.PI * 0.5);
+      arc(ri - rad, b - rad, Math.PI * 0.5, 0);
+      arc(ri - rad, t + rad, 0, -Math.PI * 0.5);
+      pts.push(pts[0]);
+    }
+    iframe.style.clipPath = `polygon(evenodd, 0px 0px, ${FRAME_W}px 0px, ${FRAME_W}px ${FRAME_H}px, 0px ${FRAME_H}px, 0px 0px, ${pts.join(', ')})`;
   };
 
   // Always snap hiding/peeking to the OUTERMOST card/container edge — never poke out from inside a padded wrapper like .slide inside .carousel!
@@ -762,7 +810,8 @@
     if (r.width < Math.max(96, Math.round(SIZE * 0.72))) return false;
     const minDrop = allowTight ? Math.round(bodyPx * 0.88) : Math.round(bodyPx * 1.18);
     if (window.innerHeight - r.bottom < minDrop) return false;
-    const gripX = clamp(r.left + r.width * ratio, r.left + 44, r.right - 44);
+    const gripPad = Math.max(24, Math.min(r.width * 0.32, Math.round(bodyPx * 0.56)));
+    const gripX = clamp(r.left + r.width * ratio, r.left + gripPad, Math.max(r.left + gripPad, r.right - gripPad));
     const offsetsX = [-Math.round(bodyPx * 0.48), 0, Math.round(bodyPx * 0.48)];
     const offsetsY = [Math.round(bodyPx * 0.34), Math.round(bodyPx * (allowTight ? 0.76 : 1.02))];
     for (const ox of offsetsX) {
@@ -828,7 +877,7 @@
       const y = standY + hiddenDepth * ease;
       const x = clamp(r.left + r.width * ratio - FRAME_W / 2, r.left + 12 - FRAME_W / 2, r.right - 12 - FRAME_W / 2);
       applyPos(x, y, true);
-      applyCardCutoutClip(x, y, r, 1);
+      applyCardCutoutClip(x, y, r, 1, el);
       if (bubbleAnchorOverride) {
         bubbleAnchorOverride = {
           x: clamp(x + FRAME_W / 2, 64, window.innerWidth - 64),
@@ -845,7 +894,7 @@
         ? r.top - FRAME_H + FOOT_OFFSET + Math.round(bodyPx * 0.54)
         : clamp(r.top + r.height * ratio - FRAME_H + FOOT_OFFSET + SIZE * 0.12, r.top - FRAME_H * 0.34, r.bottom - FRAME_H * 0.72);
       applyPos(x, y, true);
-      applyCardCutoutClip(x, y, r, 1);
+      applyCardCutoutClip(x, y, r, 1, el);
       if (bubbleAnchorOverride) {
         bubbleAnchorOverride = {
           x: clamp(r.left - 34, 64, window.innerWidth - 64),
@@ -863,7 +912,7 @@
         ? r.top - FRAME_H + FOOT_OFFSET + Math.round(bodyPx * 0.54)
         : clamp(r.top + r.height * ratio - FRAME_H + FOOT_OFFSET + SIZE * 0.12, r.top - FRAME_H * 0.34, r.bottom - FRAME_H * 0.72);
       applyPos(x, y, true);
-      applyCardCutoutClip(x, y, r, 1);
+      applyCardCutoutClip(x, y, r, 1, el);
       if (bubbleAnchorOverride) {
         bubbleAnchorOverride = {
           x: clamp(r.right + 34, 64, window.innerWidth - 64),
@@ -1151,9 +1200,9 @@
       const y = startY + (endY - startY) * pop - Math.sin(u * Math.PI) * (engineSide === 'top' ? 6 : 12);
       applyPos(x, y, true);
 
-      // Smoothly shrink the card-rect cutout to 'none' ahead of overshoot apex so unhidden body stays visible throughout!
+      // Smoothly shrink the rounded card-rect cutout to 'none' ahead of overshoot apex so unhidden body stays visible throughout!
       const clipScale = Math.max(0, 1 - u * 1.45);
-      applyCardCutoutClip(x, y, r, clipScale);
+      applyCardCutoutClip(x, y, r, clipScale, el);
 
       if (u < 1) {
         animRaf = requestAnimationFrame(step);
@@ -1247,8 +1296,10 @@
     animTimer = 0;
     if (swingHostEl) {
       swingHostEl = null;
+      currentSwingAngle = 0;
       iframe.style.clipPath = 'none';
     }
+    climbState = null;
     send('roamWalk', false);
     send('roamRun', false);
     send('roamSwing', 0);
@@ -1275,8 +1326,9 @@
     const beginApproach = () => {
       if (destroyed || seq !== hideSeq || mode === 'drag') return;
       const r = el.getBoundingClientRect();
+      const gripPad = Math.max(24, Math.min(r.width * 0.32, Math.round(getBodyPx() * 0.56)));
       const gripLocalY = getGripScreenY(1.30);
-      const gripX = clamp(r.left + r.width * ratioX, r.left + 44, r.right - 44);
+      const gripX = clamp(r.left + r.width * ratioX, r.left + gripPad, Math.max(r.left + gripPad, r.right - gripPad));
       const anchorX = gripX - FRAME_W / 2;
       const anchorY = r.bottom - gripLocalY;
       const startX = curX;
@@ -1290,12 +1342,13 @@
 
       mode = 'jump';
       currentPerch = null;
+      swingRatioX = ratioX;
       send('face', anchorX >= startX ? 1 : -1);
       send('roamJump', { phase: 'rise', duration: 0.24, flip: false });
 
       const t0 = performance.now();
       const step = (now) => {
-        if (destroyed || seq !== hideSeq || (mode !== 'jump' && mode !== 'swing')) return;
+        if (destroyed || paused || seq !== hideSeq || (mode !== 'jump' && mode !== 'swing')) return;
         const elapsed = Math.max(0, (now - t0) / 1000);
         if (stage === 'approach') {
           const u = Math.min(1, elapsed / JUMP_DUR);
@@ -1322,6 +1375,7 @@
         if (st >= SWING_DUR) {
           const finalKick = Math.cos(st * 4.2) * Math.exp(-0.22 * st) * 165;
           swingHostEl = null;
+          currentSwingAngle = 0;
           iframe.style.clipPath = 'none';
           send('roamSwing', 0);
           send('roamGrab', 'none');
@@ -1330,12 +1384,14 @@
         }
         // Keep iframe glued rock-steady to the real card bottom while Three.js pivots around fixed world grip points!
         const angle = reducedMotion ? 0 : Math.exp(-0.22 * st) * 0.36 * Math.sin(st * 4.2);
+        currentSwingAngle = angle;
         const liveR = el.getBoundingClientRect();
-        const liveGripX = clamp(liveR.left + liveR.width * ratioX, liveR.left + 44, liveR.right - 44);
+        const livePad = Math.max(24, Math.min(liveR.width * 0.32, Math.round(getBodyPx() * 0.56)));
+        const liveGripX = clamp(liveR.left + liveR.width * ratioX, liveR.left + livePad, Math.max(liveR.left + livePad, liveR.right - livePad));
         const liveAnchorX = liveGripX - FRAME_W / 2;
         const liveAnchorY = liveR.bottom - getGripScreenY(1.30);
         applyPos(liveAnchorX, liveAnchorY, true);
-        applyCardCutoutClip(liveAnchorX, liveAnchorY, liveR, 1);
+        applyCardCutoutClip(liveAnchorX, liveAnchorY, liveR, 1, el);
         send('roamSwing', angle);
         animRaf = requestAnimationFrame(step);
       };
@@ -1366,12 +1422,14 @@
    * closer FIRST (zero cross-screen teleporting!), then executes a distance-scaled arc grab,
    * hangs dangling & swinging, climbs hand-over-hand, and turns back around to smile!
    */
-  const grabAndClimb = (target, nextTarget, ratioX = 0.5, _hopsLeft = 3) => {
+  const grabAndClimb = (target, nextTarget, ratioX = 0.5, _hopsLeft = 3, _seqOverride = null) => {
     const el = typeof target === 'string' ? document.querySelector(target) : target;
-    if (!el || !isRealContentElement(el) || destroyed || mode === 'drag') return;
+    if (!el || !isRealContentElement(el) || destroyed || paused || mode === 'drag') return;
+    const seq = _seqOverride !== null ? _seqOverride : ++hideSeq;
     const r = el.getBoundingClientRect();
     const grabX = clamp(r.left + r.width * ratioX - FRAME_W / 2, -((FRAME_W - SIZE) / 2) + 4, window.innerWidth - FRAME_W + ((FRAME_W - SIZE) / 2) - 4);
-    const hangY = clamp(r.top - getGripScreenY(0.98), -FRAME_H * 0.3, window.innerHeight - FRAME_H + FOOT_OFFSET - 4);
+    // Align overhead grabbing hands cleanly right onto the ledge top border (r.top) so Mossy visibly grips the edge!
+    const hangY = clamp(r.top - getGripScreenY(1.24), -FRAME_H * 0.3, window.innerHeight - FRAME_H + FOOT_OFFSET - 4);
     const topY = r.top - FRAME_H + FOOT_OFFSET;
     const startX = curX;
     const startY = curY;
@@ -1397,7 +1455,7 @@
             const distFromEdge = Math.abs(cr.left + cr.width * fromEdge - FRAME_W / 2 - curX);
             if (Math.abs(cr.top - (curY + FRAME_H - FOOT_OFFSET)) < 32 && distFromEdge > 36) {
               walkAlongSurface(currentPerch, fromEdge, WALK_EDGE_SPEED, () => {
-                if (!destroyed && mode === 'idle') grabAndClimb(el, nextTarget, ratioX, _hopsLeft);
+                if (!destroyed && !paused && seq === hideSeq && mode === 'idle') grabAndClimb(el, nextTarget, ratioX, _hopsLeft, seq);
               });
               return;
             }
@@ -1408,9 +1466,9 @@
           if (camouflaged) reveal();
           const nearRatio = hr.left + hr.width * 0.5 < myCxNow ? 0.84 : 0.16;
           launchJumpTo(hopTarget, nearRatio, undefined, '', () => {
-            if (destroyed || mode !== 'idle') return;
+            if (destroyed || paused || seq !== hideSeq || mode !== 'idle') return;
             window.setTimeout(() => {
-              if (!destroyed && mode === 'idle') grabAndClimb(el, nextTarget, ratioX, _hopsLeft - 1);
+              if (!destroyed && !paused && seq === hideSeq && mode === 'idle') grabAndClimb(el, nextTarget, ratioX, _hopsLeft - 1, seq);
             }, 160);
           });
           return;
@@ -1422,7 +1480,7 @@
         const edgeRatio = grabX >= startX ? 0.88 : 0.12;
         if (Math.abs(cr.left + cr.width * edgeRatio - FRAME_W / 2 - startX) > 28) {
           walkAlongSurface(currentPerch, edgeRatio, WALK_EDGE_SPEED, () => {
-            if (!destroyed && mode === 'idle') grabAndClimb(el, nextTarget, ratioX, _hopsLeft - 1);
+            if (!destroyed && !paused && seq === hideSeq && mode === 'idle') grabAndClimb(el, nextTarget, ratioX, _hopsLeft - 1, seq);
           });
           return;
         }
@@ -1434,6 +1492,7 @@
     if (camouflaged) reveal();
 
     mode = 'hang';
+    climbState = { el, ratioX, phase: 'hang' };
     currentPerch = el;
     perchRatioX = ratioX;
     send('face', grabX >= startX ? 1 : -1);
@@ -1452,7 +1511,7 @@
     let scheduled = false;
 
     const scheduleStep = () => {
-      if (scheduled || destroyed || (mode !== 'hang' && mode !== 'climb')) return;
+      if (scheduled || destroyed || paused || seq !== hideSeq || (mode !== 'hang' && mode !== 'climb')) return;
       scheduled = true;
       animRaf = requestAnimationFrame(() => {
         scheduled = false;
@@ -1469,13 +1528,17 @@
     };
 
     const step = () => {
-      if (destroyed || (mode !== 'hang' && mode !== 'climb')) return;
+      if (destroyed || paused || seq !== hideSeq || (mode !== 'hang' && mode !== 'climb')) return;
       const elapsed = Math.max(0, (performance.now() - t0) / 1000);
+      const liveR = el.getBoundingClientRect();
+      const liveGrabX = clamp(liveR.left + liveR.width * ratioX - FRAME_W / 2, -((FRAME_W - SIZE) / 2) + 4, window.innerWidth - FRAME_W + ((FRAME_W - SIZE) / 2) - 4);
+      const liveHangY = clamp(liveR.top - getGripScreenY(1.24), -FRAME_H * 0.3, window.innerHeight - FRAME_H + FOOT_OFFSET - 4);
+      const liveTopY = liveR.top - FRAME_H + FOOT_OFFSET;
 
       if (elapsed < JUMP_DUR) {
         const u = elapsed / JUMP_DUR;
         const arc = Math.sin(u * Math.PI) * JUMP_ARC;
-        applyPos(startX + (grabX - startX) * u, startY + (hangY - startY) * u - arc, true);
+        applyPos(startX + (liveGrabX - startX) * u, startY + (liveHangY - startY) * u - arc, true);
         scheduleStep();
         return;
       }
@@ -1483,14 +1546,15 @@
       if (elapsed < JUMP_DUR + HANG_DUR) {
         if (stage !== 'hang') {
           stage = 'hang';
+          climbState = { el, ratioX, phase: 'hang' };
           send('roamJump', { phase: 'idle', duration: 0.1, flip: false });
-          // Turn around to show Mossy's back facing the text ledge while hanging!
+          // Keep Mossy facing forward/slightly tilted on approach? No — turn back cleanly with raised arms reaching UP past head onto r.top!
           send('roamGrab', 'hang');
           send('face', 'back');
         }
         const ht = (elapsed - JUMP_DUR) / HANG_DUR;
-        const swayX = Math.sin(ht * Math.PI * 2.5) * 5 * (1 - ht * 0.3);
-        applyPos(grabX + swayX, hangY + Math.abs(Math.sin(ht * Math.PI * 2.5)) * 2, true);
+        const swayX = Math.sin(ht * Math.PI * 2.5) * 3.5 * (1 - ht * 0.3);
+        applyPos(liveGrabX + swayX, liveHangY + Math.abs(Math.sin(ht * Math.PI * 2.5)) * 1.5, true);
         scheduleStep();
         return;
       }
@@ -1500,13 +1564,14 @@
         if (stage !== 'climb') {
           stage = 'climb';
           mode = 'climb';
+          climbState = { el, ratioX, phase: 'climb' };
           send('roamGrab', 'climb');
           send('face', 'back');
           if (Math.random() < 0.35) send('say', 'Hup... hup!', 1.1);
         }
-        const ease = cruiseEase(ct, Math.abs(hangY - topY));
-        const wiggle = Math.sin(ct * Math.PI * 5) * 3 * (1 - ct * 0.4);
-        applyPos(grabX + wiggle, hangY + (topY - hangY) * ease, true);
+        const ease = cruiseEase(ct, Math.abs(liveHangY - liveTopY));
+        const wiggle = Math.sin(ct * Math.PI * 5) * 2.5 * (1 - ct * 0.4);
+        applyPos(liveGrabX + wiggle, liveHangY + (liveTopY - liveHangY) * ease, true);
         scheduleStep();
         return;
       }
@@ -1514,7 +1579,8 @@
       // Reached top ledge: turn BACK AROUND to show smiling face before declaring victory!
       if (stage !== 'turnBack') {
         stage = 'turnBack';
-        applyPos(grabX, topY, true);
+        climbState = null;
+        applyPos(liveGrabX, liveTopY, true);
         send('roamGrab', 'none');
         send('face', 0);
         send('roamJump', { phase: 'land', duration: 0.24, flip: false });
@@ -1533,7 +1599,7 @@
         mode = 'idle';
         if (nextTarget) {
           window.setTimeout(() => {
-            if (!destroyed && mode === 'idle') goTo(nextTarget, 'wave');
+            if (!destroyed && !paused && seq === hideSeq && mode === 'idle') goTo(nextTarget, 'wave');
           }, 360);
         }
       }
@@ -1996,15 +2062,29 @@
     const bodyPx = getBodyPx();
     const petCx = curX + FRAME_W / 2;
     const petFootY = curY + FRAME_H - FOOT_OFFSET;
+    let testX = cx;
+    let testY = cy;
+    // Rotate hit-test point into Mossy's tilted frame during bottom-edge pendulum swing!
+    if (mode === 'swing' && swingHostEl instanceof Element && Math.abs(currentSwingAngle) > 0.01) {
+      const sr = swingHostEl.getBoundingClientRect();
+      const pivX = petCx;
+      const pivY = sr.bottom;
+      const dx = cx - pivX;
+      const dy = cy - pivY;
+      const c = Math.cos(currentSwingAngle);
+      const s = Math.sin(currentSwingAngle);
+      testX = pivX + dx * c - dy * s;
+      testY = pivY + dx * s + dy * c;
+    }
     const rx = bodyPx * 0.62;
     const hatExtra = getHatLift() > 0 ? bodyPx * 0.34 : bodyPx * 0.08;
     const topY = petFootY - bodyPx - hatExtra;
     const botY = petFootY + 8;
-    if (cy < topY || cy > botY) return false;
+    if (testY < topY || testY > botY) return false;
     const midY = (topY + botY) * 0.5;
     const ry = Math.max(12, (botY - topY) * 0.5);
-    const nx = (cx - petCx) / Math.max(12, rx);
-    const ny = (cy - midY) / ry;
+    const nx = (testX - petCx) / Math.max(12, rx);
+    const ny = (testY - midY) / ry;
     return nx * nx + ny * ny <= 1.08;
   };
 
@@ -2211,6 +2291,25 @@
     if (destroyed || isMobile()) return;
     if (mode === 'hide' && hideState) {
       applyHideTransformAndClip(hideState.el, hideState.side, hideState.ratio, 1);
+      return;
+    }
+    if (mode === 'swing' && swingHostEl instanceof Element) {
+      const lr = swingHostEl.getBoundingClientRect();
+      const pad = Math.max(24, Math.min(lr.width * 0.32, Math.round(getBodyPx() * 0.56)));
+      const gx = clamp(lr.left + lr.width * swingRatioX, lr.left + pad, Math.max(lr.left + pad, lr.right - pad));
+      const ax = gx - FRAME_W / 2;
+      const ay = lr.bottom - getGripScreenY(1.30);
+      applyPos(ax, ay, true);
+      applyCardCutoutClip(ax, ay, lr, 1, swingHostEl);
+      return;
+    }
+    if ((mode === 'hang' || mode === 'climb') && climbState && climbState.el instanceof Element) {
+      const lr = climbState.el.getBoundingClientRect();
+      const gx = clamp(lr.left + lr.width * climbState.ratioX - FRAME_W / 2, -((FRAME_W - SIZE) / 2) + 4, window.innerWidth - FRAME_W + ((FRAME_W - SIZE) / 2) - 4);
+      const gy = climbState.phase === 'hang'
+        ? clamp(lr.top - getGripScreenY(1.24), -FRAME_H * 0.3, window.innerHeight - FRAME_H + FOOT_OFFSET - 4)
+        : lr.top - FRAME_H + FOOT_OFFSET;
+      applyPos(gx, gy, true);
       return;
     }
     if (!currentPerch || mode !== 'idle') return;
@@ -2441,7 +2540,7 @@
     goTo,
     walkTo: (target, ratioX = 0.5) => {
       const el = typeof target === 'string' ? document.querySelector(target) : target;
-      if (el) walkAlongSurface(el, clamp(ratioX, 0.12, 0.88), WALK_SPEED);
+      if (el && isRealContentElement(el)) walkAlongSurface(el, clamp(ratioX, 0.12, 0.88), WALK_SPEED);
     },
     hideBehind,
     peekBest,
@@ -2511,6 +2610,21 @@
       send('setZoom', Number(EFFECTIVE_ZOOM));
       if (mode === 'hide' && hideState) {
         applyHideTransformAndClip(hideState.el, hideState.side, hideState.ratio, 1);
+      } else if (mode === 'swing' && swingHostEl instanceof Element) {
+        const lr = swingHostEl.getBoundingClientRect();
+        const pad = Math.max(24, Math.min(lr.width * 0.32, Math.round(getBodyPx() * 0.56)));
+        const gx = clamp(lr.left + lr.width * swingRatioX, lr.left + pad, Math.max(lr.left + pad, lr.right - pad));
+        const ax = gx - FRAME_W / 2;
+        const ay = lr.bottom - getGripScreenY(1.30);
+        applyPos(ax, ay, true);
+        applyCardCutoutClip(ax, ay, lr, 1, swingHostEl);
+      } else if ((mode === 'hang' || mode === 'climb') && climbState && climbState.el instanceof Element) {
+        const lr = climbState.el.getBoundingClientRect();
+        const gx = clamp(lr.left + lr.width * climbState.ratioX - FRAME_W / 2, -((FRAME_W - SIZE) / 2) + 4, window.innerWidth - FRAME_W + ((FRAME_W - SIZE) / 2) - 4);
+        const gy = climbState.phase === 'hang'
+          ? clamp(lr.top - getGripScreenY(1.24), -FRAME_H * 0.3, window.innerHeight - FRAME_H + FOOT_OFFSET - 4)
+          : lr.top - FRAME_H + FOOT_OFFSET;
+        applyPos(gx, gy, true);
       } else {
         applyPos(anchorCx - FRAME_W / 2, anchorFootY - (FRAME_H - FOOT_OFFSET));
       }
