@@ -267,7 +267,7 @@ export class MossyEngine {
   private roamFacing: -1 | 0 | 1 | 2 = 0; // 2 = turned around showing back (climbing text/cards)
   private roamWalking = false;
   private roamPeek: 'none' | 'top' | 'left' | 'right' = 'none';
-  private roamGrab: 'none' | 'hang' | 'climb' | 'swing' = 'none';
+  private roamGrab: 'none' | 'hang' | 'climb' | 'swing' | 'sideUpLeft' | 'sideUpRight' | 'sideDownLeft' | 'sideDownRight' = 'none';
   private roamSwingAngle = 0;
   private swingArmStretchL = 1;
   private swingArmStretchR = 1;
@@ -2499,7 +2499,21 @@ export class MossyEngine {
     }
     if (cmd === 'roamGrab') {
       const g = data.arg;
-      if (g === 'hang' || g === 'climb' || g === 'swing' || g === 'none') {
+      if (
+        g === 'hang' ||
+        g === 'climb' ||
+        g === 'swing' ||
+        g === 'sideUpLeft' ||
+        g === 'sideUpRight' ||
+        g === 'sideDownLeft' ||
+        g === 'sideDownRight' ||
+        g === 'none'
+      ) {
+        const wasSide =
+          this.roamGrab === 'sideUpLeft' ||
+          this.roamGrab === 'sideUpRight' ||
+          this.roamGrab === 'sideDownLeft' ||
+          this.roamGrab === 'sideDownRight';
         this.roamGrab = g;
         if (g === 'hang' || g === 'climb') {
           this.roamPeek = 'none';
@@ -2509,6 +2523,24 @@ export class MossyEngine {
           this.roamSwingAngle = 0;
           // Turn around to face the text/wall while climbing!
           this.roamFacing = 2;
+          this.startAction('idle', 0);
+        } else if (g === 'sideUpLeft' || g === 'sideDownLeft') {
+          this.roamPeek = 'none';
+          this.roamWalking = false;
+          this.running = false;
+          this.roamFallMood = 'none';
+          this.roamSwingAngle = 0;
+          this.roamFacing = -1;
+          this.roamTurnSnapTimer = 0.45;
+          this.startAction('idle', 0);
+        } else if (g === 'sideUpRight' || g === 'sideDownRight') {
+          this.roamPeek = 'none';
+          this.roamWalking = false;
+          this.running = false;
+          this.roamFallMood = 'none';
+          this.roamSwingAngle = 0;
+          this.roamFacing = 1;
+          this.roamTurnSnapTimer = 0.45;
           this.startAction('idle', 0);
         } else if (g === 'swing') {
           this.roamPeek = 'none';
@@ -2521,8 +2553,8 @@ export class MossyEngine {
           this.startAction('idle', 0);
         } else {
           this.roamSwingAngle = 0;
-          // Turn back around cleanly to show smiling face once on top!
-          if (this.roamFacing === 2) {
+          // Turn back around cleanly to show smiling face once on top or back on the floor!
+          if (this.roamFacing === 2 || wasSide) {
             this.roamFacing = 0;
             this.roamTurnSnapTimer = 0.85;
           }
@@ -3015,14 +3047,21 @@ export class MossyEngine {
 
     if (this.act === 'angry') wantFace = camFace + Math.PI * 0.85;
     if (this.act === 'dizzy') wantFace = camFace + Math.sin((this.simTime - this.actStart) * 6.5) * 0.72;
-    if (this.roamFacing === 2) wantFace = camFace + Math.PI;
+    const isSideGrab =
+      this.roamGrab === 'sideUpLeft' ||
+      this.roamGrab === 'sideUpRight' ||
+      this.roamGrab === 'sideDownLeft' ||
+      this.roamGrab === 'sideDownRight';
+    if (this.roamGrab === 'sideUpLeft' || this.roamGrab === 'sideDownLeft') wantFace = camFace - 1.38;
+    else if (this.roamGrab === 'sideUpRight' || this.roamGrab === 'sideDownRight') wantFace = camFace + 1.38;
+    else if (this.roamFacing === 2) wantFace = camFace + Math.PI;
     else if (this.roamFacing !== 0) wantFace = camFace + this.roamFacing * 0.72;
     if (this.roamTurnSnapTimer > 0) this.roamTurnSnapTimer = Math.max(0, this.roamTurnSnapTimer - dt);
     const turnErr = wrapAngle(wantFace - this.faceYaw);
     if (!this.cameraRig.spin) {
       const turnRate =
-        this.roamGrab === 'hang' || this.roamGrab === 'climb'
-          ? 12.5
+        this.roamGrab === 'hang' || this.roamGrab === 'climb' || isSideGrab
+          ? 13.5
           : this.roamTurnSnapTimer > 0
             ? 11.5
             : this.act === 'idle' || sleeping
@@ -3558,6 +3597,20 @@ export class MossyEngine {
           );
           f.pos.copy(this.pet.localToWorld(hangFootLocal));
           f.yaw = this.faceYaw;
+        } else if (isSideGrab) {
+          // Alternating rock-climbing foot steps pressing forward onto the vertical card wall!
+          f.step = null;
+          const dirSign =
+            this.roamGrab === 'sideDownLeft' || this.roamGrab === 'sideDownRight' ? -1 : 1;
+          const phase = this.simTime * 8.2 * dirSign + (idx === 0 ? 0 : Math.PI);
+          const lift = Math.max(0, Math.sin(phase));
+          const pushZ = Math.max(0, -Math.cos(phase)) * 0.24;
+          f.pos.set(
+            this.pos.x + Math.cos(this.faceYaw) * spread * f.side + fw.x * (reach + 0.14 + pushZ),
+            ankleY + 0.08 + lift * 0.30,
+            this.pos.z - Math.sin(this.faceYaw) * spread * f.side + fw.z * (reach + 0.14 + pushZ),
+          );
+          f.yaw = this.faceYaw;
         } else if (this.roamGrab === 'hang') {
           // Gentle kicking/dangling feet while hanging onto text edge!
           f.step = null;
@@ -3682,7 +3735,7 @@ export class MossyEngine {
     // During bottom-card swing, lock both fists to exact fixed world grip points (±SWING_GRIP_X, SWING_GRIP_Y, SWING_GRIP_Z)
     // and stretch each arm independently so the outer arm pulls taut while the inner elbow bends naturally!
     const isHanging = this.roamGrab === 'hang';
-    const shoulderLift = isSwinging ? 0.28 : isHanging ? 0.22 : 0;
+    const shoulderLift = isSwinging ? 0.28 : isHanging ? 0.22 : isSideGrab ? 0.16 : 0;
     const armCapsules: CapsuleProxy[] = [];
     this.arms.forEach((arm, idx) => {
       const shLocal = new THREE.Vector3(
@@ -3710,14 +3763,15 @@ export class MossyEngine {
         else this.swingArmStretchR = targetStretch;
       } else {
         rawTarget = idx === 0 ? pose.handTargetL : pose.handTargetR;
-        const desiredStretch = isHanging
-          ? clamp(
-              (shLocal.distanceTo(new THREE.Vector3(rawTarget[0], rawTarget[1], rawTarget[2])) + 0.02) /
-                (MOSSY_METRICS.ARM_UPPER_LEN + MOSSY_METRICS.ARM_FORE_LEN),
-              1.0,
-              1.76,
-            )
-          : 1.0;
+        const desiredStretch =
+          isHanging || isSideGrab
+            ? clamp(
+                (shLocal.distanceTo(new THREE.Vector3(rawTarget[0], rawTarget[1], rawTarget[2])) + 0.02) /
+                  (MOSSY_METRICS.ARM_UPPER_LEN + MOSSY_METRICS.ARM_FORE_LEN),
+                1.0,
+                isSideGrab ? 1.62 : 1.76,
+              )
+            : 1.0;
         if (idx === 0) {
           this.swingArmStretchL += (desiredStretch - this.swingArmStretchL) * Math.min(1, dt * 10);
           targetStretch = this.swingArmStretchL;
@@ -3862,7 +3916,8 @@ export class MossyEngine {
       this.roamPeek === 'left' ||
       this.roamPeek === 'right' ||
       this.roamGrab === 'hang' ||
-      this.roamGrab === 'swing';
+      this.roamGrab === 'swing' ||
+      isSideGrab;
     this.studio.contactShadow.visible = !suspendedOffFloor;
     this.feet[0].shadow.visible = !suspendedOffFloor;
     this.feet[1].shadow.visible = !suspendedOffFloor;

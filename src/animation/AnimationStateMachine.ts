@@ -50,7 +50,7 @@ export interface EvalPoseContext {
   jumpProgress?: number;
   verticalVel?: number;
   peekBehind?: 'none' | 'top' | 'left' | 'right';
-  grabState?: 'none' | 'hang' | 'climb' | 'swing';
+  grabState?: 'none' | 'hang' | 'climb' | 'swing' | 'sideUpLeft' | 'sideUpRight' | 'sideDownLeft' | 'sideDownRight';
   swingAngle?: number;
   fallMood?: 'none' | 'fall' | 'afterFall' | 'fear';
   afterFallProgress?: number;
@@ -742,6 +742,37 @@ export class AnimationStateMachine {
       target.mouthOpen = 0.48 + Math.abs(swing) * 0.42;
       target.mouthRound = 0.08;
       target.mouthSmile = 0.92;
+    } else if (
+      grab === 'sideUpLeft' ||
+      grab === 'sideUpRight' ||
+      grab === 'sideDownLeft' ||
+      grab === 'sideDownRight'
+    ) {
+      // Real sideways card-edge climb/step-down facing ~79° INTO the vertical border (+Z faces the wall!)
+      const isDown = grab === 'sideDownLeft' || grab === 'sideDownRight';
+      const dir = isDown ? -1 : 1;
+      const alt = Math.sin(T * 8.2 * dir);
+      const liftL = Math.max(0, alt);
+      const liftR = Math.max(0, -alt);
+      const baseHandY = isDown ? 0.36 : 0.22;
+      const handSpanY = isDown ? 0.56 : 0.72;
+      target.crouch = isDown ? 0.04 : 0.02;
+      target.leanX = isDown ? 0.14 : 0.24;
+      target.leanZ = alt * (isDown ? 0.06 : 0.09);
+      target.twistY = alt * 0.12;
+      target.headNod = isDown ? 0.36 : -0.26;
+      target.handTargetL = [-0.40, baseHandY + liftL * handSpanY, 0.88];
+      target.handTargetR = [0.40, baseHandY + liftR * handSpanY, 0.88];
+      target.handCurlL = 0.88;
+      target.handCurlR = 0.88;
+      target.footLiftL = liftR * 0.32;
+      target.footLiftR = liftL * 0.32;
+      target.browLift = isDown ? 0.22 : 0.10;
+      target.browAngle = isDown ? 0.14 : -0.22;
+      target.pupilScale = isDown ? 1.12 : 1.04;
+      target.mouthOpen = isDown ? 0.30 : 0.32;
+      target.mouthRound = isDown ? 0.36 : 0.06;
+      target.mouthSmile = isDown ? 0.32 : 0.72;
     }
 
     // Rich falling & post-fall recovery facial expressions (shared by big 3D pet AND small roamer!)

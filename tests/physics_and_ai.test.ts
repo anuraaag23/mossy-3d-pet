@@ -629,3 +629,44 @@ describe('BehaviorBrain & anti-spam poke escalation', () => {
     expect(stages).toEqual(['quiet', 'quiet', 'notice', 'notice', 'annoyed', 'annoyed', 'meltdown']);
   });
 });
+
+describe('AnimationStateMachine sideways card-edge climb poses', () => {
+  it('looks up while side-climbing up, looks down while stepping down, and grips forward (+Z)', () => {
+    const needs = defaultNeeds();
+    const smUp = new AnimationStateMachine();
+    let poseUp = smUp.evaluate({
+      action: 'idle', time: 0.2, elapsed: 0.2, duration: 1,
+      walking: false, running: false, airborne: false, holding: false, carrying: false,
+      talking: false, windup: false, grabState: 'sideUpLeft', needs, dt: 0.05,
+    });
+    for (let i = 0; i < 20; i++) {
+      poseUp = smUp.evaluate({
+        action: 'idle', time: 0.2 + i * 0.05, elapsed: 0.2, duration: 1,
+        walking: false, running: false, airborne: false, holding: false, carrying: false,
+        talking: false, windup: false, grabState: 'sideUpLeft', needs, dt: 0.05,
+      });
+    }
+    expect(poseUp.headNod).toBeLessThan(0);
+    expect(poseUp.leanX).toBeGreaterThan(0.15);
+    expect(poseUp.handTargetL[2]).toBeGreaterThan(0.7);
+    expect(poseUp.handTargetR[2]).toBeGreaterThan(0.7);
+
+    const smDown = new AnimationStateMachine();
+    let poseDown = smDown.evaluate({
+      action: 'idle', time: 0.2, elapsed: 0.2, duration: 1,
+      walking: false, running: false, airborne: false, holding: false, carrying: false,
+      talking: false, windup: false, grabState: 'sideDownRight', needs, dt: 0.05,
+    });
+    for (let i = 0; i < 20; i++) {
+      poseDown = smDown.evaluate({
+        action: 'idle', time: 0.2 + i * 0.05, elapsed: 0.2, duration: 1,
+        walking: false, running: false, airborne: false, holding: false, carrying: false,
+        talking: false, windup: false, grabState: 'sideDownRight', needs, dt: 0.05,
+      });
+    }
+    expect(poseDown.headNod).toBeGreaterThan(0.15);
+    expect(poseDown.handTargetL[2]).toBeGreaterThan(0.7);
+    expect(poseDown.handTargetR[2]).toBeGreaterThan(0.7);
+    expect(poseDown.mouthRound).toBeGreaterThan(poseUp.mouthRound);
+  });
+});

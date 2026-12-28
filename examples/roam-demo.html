@@ -197,7 +197,7 @@
         border-radius: 24px;
         overflow: hidden;
         box-shadow: var(--card-shadow);
-        background: var(--card-bg);
+        background: transparent;
       }
 
       .photo-card img {
@@ -474,6 +474,8 @@
       <button class="alt" onclick="MossyRoamer.hopRandom()">Hop</button>
       <button onclick="MossyRoamer.walkTo('#hero-title', 0.82)">Walk</button>
       <button onclick="MossyRoamer.climbText('#card-1 p', '#hero-title')">Climb</button>
+      <button onclick="MossyRoamer.sideClimbUp()">Side ↑</button>
+      <button onclick="MossyRoamer.sideClimbDown()">Side ↓</button>
       <button onclick="MossyRoamer.hideTopBest()">Hide Top</button>
       <button onclick="MossyRoamer.peekBest()">Peek</button>
       <button onclick="MossyRoamer.swingBottom()">Swing</button>
@@ -704,7 +706,7 @@
 
     <!-- One-line drop-in roaming mascot! Point data-mossy-src to your deployed dist/ URL -->
     <script
-      src="http://localhost:5173/mossy-roamer.js"
+      src="http://localhost:5173/mossy-roamer.js?v=20261228b"
       data-mossy-src="http://localhost:5173/"
       data-color="Lime"
       data-size="148"

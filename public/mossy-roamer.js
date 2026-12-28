@@ -647,7 +647,7 @@
   };
 
   // Exact rounded card-rectangle cutout occlusion: hides ONLY the part of Mossy actually covered by the card/text box,
-  // matching CSS border-radius curves smoothly while keeping every unhidden body part visible AS IT IS!
+  // matching ALL 4 CSS border-radius corners (including elliptical & % radii) smoothly with 0.1px precision!
   const applyCardCutoutClip = (x, y, r, scale = 1, el = null) => {
     if (scale <= 0.01) {
       iframe.style.clipPath = 'none';
@@ -667,33 +667,87 @@
     }
     const w = ri - l;
     const h = b - t;
-    let rad = 0;
-    if (el instanceof Element) {
-      const parsed = parseFloat(getComputedStyle(el).borderTopLeftRadius || '0');
-      if (Number.isFinite(parsed) && parsed > 0) {
-        rad = Math.min(parsed * scale, w * 0.45, h * 0.45);
+    const parseCorner = (str, bw, bh) => {
+      const parts = String(str || '0').trim().split(/\s+/);
+      const parseVal = (tok, dim) => {
+        if (!tok) return 0;
+        const n = parseFloat(tok);
+        if (!Number.isFinite(n) || n <= 0) return 0;
+        return tok.endsWith('%') ? (n / 100) * dim : n * scale;
+      };
+      const rx = parseVal(parts[0], bw);
+      const ry = parts[1] ? parseVal(parts[1], bh) : rx;
+      return { rx, ry };
+    };
+    const readRadii = (node) => {
+      if (!(node instanceof Element)) return null;
+      const cs = getComputedStyle(node);
+      const tl = parseCorner(cs.borderTopLeftRadius, w, h);
+      const tr = parseCorner(cs.borderTopRightRadius, w, h);
+      const br = parseCorner(cs.borderBottomRightRadius, w, h);
+      const bl = parseCorner(cs.borderBottomLeftRadius, w, h);
+      return { tl, tr, br, bl };
+    };
+    let rads = readRadii(el);
+    // If an inner image has no border-radius of its own, inherit the clipping rounded parent container's radii
+    if (rads && el instanceof Element && Math.max(rads.tl.rx, rads.tr.rx, rads.br.rx, rads.bl.rx) < 1) {
+      let cur = el.parentElement;
+      for (let d = 0; d < 2 && cur; d++) {
+        const pcs = getComputedStyle(cur);
+        if (pcs.overflow === 'hidden' || pcs.overflow === 'clip') {
+          const pr = readRadii(cur);
+          if (pr && Math.max(pr.tl.rx, pr.tr.rx, pr.br.rx, pr.bl.rx) >= 1) {
+            rads = pr;
+            break;
+          }
+        }
+        cur = cur.parentElement;
       }
     }
+    const zero = { rx: 0, ry: 0 };
+    const tl = rads?.tl ?? zero;
+    const tr = rads?.tr ?? zero;
+    const br = rads?.br ?? zero;
+    const bl = rads?.bl ?? zero;
+    // CSS Backgrounds & Borders Level 3 proportional radius scaling
+    const f = Math.min(
+      1,
+      tl.rx + tr.rx > 0 ? w / (tl.rx + tr.rx) : 1,
+      bl.rx + br.rx > 0 ? w / (bl.rx + br.rx) : 1,
+      tl.ry + bl.ry > 0 ? h / (tl.ry + bl.ry) : 1,
+      tr.ry + br.ry > 0 ? h / (tr.ry + br.ry) : 1,
+    );
+    const s = (c) => ({ rx: c.rx * f, ry: c.ry * f });
+    const stl = s(tl);
+    const str = s(tr);
+    const sbr = s(br);
+    const sbl = s(bl);
+    const maxR = Math.max(stl.rx, stl.ry, str.rx, str.ry, sbr.rx, sbr.ry, sbl.rx, sbl.ry);
     const pts = [];
-    const pushPt = (px, py) => pts.push(`${Math.round(clamp(px, 0, FRAME_W))}px ${Math.round(clamp(py, 0, FRAME_H))}px`);
-    if (rad < 2) {
+    const fmt = (n) => Number(n.toFixed(1));
+    const pushPt = (px, py) => pts.push(`${fmt(clamp(px, 0, FRAME_W))}px ${fmt(clamp(py, 0, FRAME_H))}px`);
+    if (maxR < 1.5) {
       pushPt(l, t);
       pushPt(l, b);
       pushPt(ri, b);
       pushPt(ri, t);
       pushPt(l, t);
     } else {
-      const arc = (acx, acy, a0, a1) => {
-        for (let k = 0; k <= 4; k++) {
-          const ang = a0 + ((a1 - a0) * k) / 4;
-          pushPt(acx + Math.cos(ang) * rad, acy + Math.sin(ang) * rad);
+      const arc = (acx, acy, rx, ry, a0, a1) => {
+        if (rx < 1 || ry < 1) {
+          pushPt(acx, acy);
+          return;
+        }
+        for (let k = 0; k <= 8; k++) {
+          const ang = a0 + ((a1 - a0) * k) / 8;
+          pushPt(acx + Math.cos(ang) * rx, acy + Math.sin(ang) * ry);
         }
       };
-      // Counter-clockwise rounded rectangle hole matching CSS border-radius
-      arc(l + rad, t + rad, Math.PI * 1.5, Math.PI);
-      arc(l + rad, b - rad, Math.PI, Math.PI * 0.5);
-      arc(ri - rad, b - rad, Math.PI * 0.5, 0);
-      arc(ri - rad, t + rad, 0, -Math.PI * 0.5);
+      // Counter-clockwise rounded rectangle hole matching all 4 CSS border-radius corners
+      arc(l + stl.rx, t + stl.ry, stl.rx, stl.ry, Math.PI * 1.5, Math.PI);
+      arc(l + sbl.rx, b - sbl.ry, sbl.rx, sbl.ry, Math.PI, Math.PI * 0.5);
+      arc(ri - sbr.rx, b - sbr.ry, sbr.rx, sbr.ry, Math.PI * 0.5, 0);
+      arc(ri - str.rx, t + str.ry, str.rx, str.ry, 0, -Math.PI * 0.5);
       pts.push(pts[0]);
     }
     iframe.style.clipPath = `polygon(evenodd, 0px 0px, ${FRAME_W}px 0px, ${FRAME_W}px ${FRAME_H}px, 0px ${FRAME_H}px, 0px 0px, ${pts.join(', ')})`;
@@ -985,58 +1039,69 @@
     }, 3800 + Math.random() * 1600);
   };
 
-  /** Step physically down off the card corner onto the side hiding area before sneaking behind to peek! */
+  /** Step down along the vertical card edge facing INTO the wall before sneaking behind to peek! */
   const stepDownToHide = (el, chosenSide, ratio, withCamo, sideExplicit, seq) => {
     if (destroyed || seq !== hideSeq || mode === 'drag') return;
     stopMotion();
     const r = el.getBoundingClientRect();
+    const bodyPx = getBodyPx();
     const startX = curX;
     const startY = curY;
-    const outOffset = Math.round(SIZE * 0.22);
     const engineSide = basePeekSide(chosenSide);
     const corner = isCornerPeek(chosenSide);
-    const targetX =
+    const wallX =
       engineSide === 'left'
-        ? r.left - FRAME_W / 2 - outOffset
-        : r.right - FRAME_W / 2 + outOffset;
+        ? r.left - FRAME_W / 2 - Math.round(bodyPx * 0.44)
+        : r.right - FRAME_W / 2 + Math.round(bodyPx * 0.44);
     const targetY = corner
-      ? r.top - FRAME_H + FOOT_OFFSET + Math.round(getBodyPx() * 0.54)
+      ? r.top - FRAME_H + FOOT_OFFSET + Math.round(bodyPx * 0.54)
       : clamp(
           r.top + r.height * ratio - FRAME_H + FOOT_OFFSET + SIZE * 0.12,
           r.top - FRAME_H * 0.34,
           r.bottom - FRAME_H * 0.72,
         );
+    const cornerDropY = Math.min(targetY, r.top - FRAME_H + FOOT_OFFSET + Math.round(bodyPx * 0.42));
+    const grabKind = engineSide === 'left' ? 'sideDownRight' : 'sideDownLeft';
+    const pivotDur = reducedMotion ? 0.05 : 0.28;
+    const climbDownDur = reducedMotion ? 0.05 : clamp(Math.abs(targetY - cornerDropY) / 95, 0.22, 0.72);
     const t0 = performance.now();
-    const DUR = 0.44;
-    mode = 'jump';
-    send('face', engineSide === 'left' ? -1 : 1);
-    send('roamJump', { phase: 'rise', duration: 0.16, flip: false });
-    let fell = false;
+    let stage = 'pivot';
+    mode = 'climb';
+    climbState = { el, ratioX: ratio, phase: 'climb', sideEdge: engineSide, dir: 'down' };
+    send('roamGrab', grabKind);
 
     const step = (now) => {
-      if (destroyed || seq !== hideSeq || mode !== 'jump') return;
-      const t = Math.min(1, (now - t0) / 1000 / DUR);
-      if (!fell && t > 0.32) {
-        fell = true;
-        send('roamJump', { phase: 'fall', duration: 0.26, flip: false });
+      if (destroyed || paused || seq !== hideSeq || mode !== 'climb') return;
+      const elapsed = Math.max(0, (now - t0) / 1000);
+      const lr = el.getBoundingClientRect();
+      const liveWallX =
+        engineSide === 'left'
+          ? lr.left - FRAME_W / 2 - Math.round(getBodyPx() * 0.44)
+          : lr.right - FRAME_W / 2 + Math.round(getBodyPx() * 0.44);
+      const liveCornerY = Math.min(targetY, lr.top - FRAME_H + FOOT_OFFSET + Math.round(getBodyPx() * 0.42));
+      if (elapsed < pivotDur) {
+        const u = Math.min(1, elapsed / pivotDur);
+        const ease = 1 - Math.pow(1 - u, 2.2);
+        applyPos(startX + (liveWallX - startX) * ease, startY + (liveCornerY - startY) * (u * u) - Math.sin(u * Math.PI) * 10, true);
+        animRaf = requestAnimationFrame(step);
+        return;
       }
-      // Small hop up off the corner lip, then curved gravity step-down onto the hiding area beside the card
-      const easeX = 1 - Math.pow(1 - t, 2.0);
-      const hopArc = -Math.sin(t * Math.PI) * 16;
-      const yCurve = t * t;
-      const liveX = startX + (targetX - startX) * easeX;
-      const liveY = startY + (targetY - startY) * yCurve + hopArc;
-      applyPos(liveX, liveY, true);
-      if (t < 1) {
+      if (stage !== 'down') stage = 'down';
+      const ct = Math.min(1, (elapsed - pivotDur) / climbDownDur);
+      const ease = cruiseEase(ct, Math.max(12, Math.abs(targetY - liveCornerY)));
+      const shimmy = Math.sin(ct * Math.PI * 4) * 1.8 * (1 - ct * 0.3);
+      applyPos(liveWallX + shimmy, liveCornerY + (targetY - liveCornerY) * ease, true);
+      if (ct < 1) {
         animRaf = requestAnimationFrame(step);
       } else {
-        send('roamJump', { phase: 'land', duration: 0.16, flip: false });
+        climbState = null;
+        send('roamGrab', 'none');
         send('face', 0);
         mode = 'idle';
         animTimer = window.setTimeout(() => {
           if (destroyed || seq !== hideSeq || mode !== 'idle') return;
           startHideClipPose(el, chosenSide, ratio, withCamo, sideExplicit);
-        }, 140);
+        }, 120);
       }
     };
     animRaf = requestAnimationFrame(step);
@@ -1417,6 +1482,351 @@
     return true;
   };
 
+    // Pick a free vertical edge ('left' = outside r.left facing right, 'right' = outside r.right facing left)
+  const chooseSideClimbEdge = (el, preferredEdge) => {
+    if (!el || !isRealContentElement(el)) return null;
+    const r = el.getBoundingClientRect();
+    const minRoom = Math.max(58, Math.round(getBodyPx() * 0.62));
+    const roomLeft = r.left >= minRoom;
+    const roomRight = window.innerWidth - r.right >= minRoom;
+    if (preferredEdge === 'left' && (hasSideClearance(el, 'left') || roomLeft)) return 'left';
+    if (preferredEdge === 'right' && (hasSideClearance(el, 'right') || roomRight)) return 'right';
+    const leftClear = hasSideClearance(el, 'left');
+    const rightClear = hasSideClearance(el, 'right');
+    const myCx = curX + FRAME_W / 2;
+    const closer = Math.abs(myCx - r.left) <= Math.abs(myCx - r.right) ? 'left' : 'right';
+    if (leftClear && rightClear) return closer;
+    if (leftClear) return 'left';
+    if (rightClear) return 'right';
+    if (roomLeft && roomRight) return closer;
+    if (roomLeft) return 'left';
+    if (roomRight) return 'right';
+    return null;
+  };
+
+  /**
+   * Grab a card's vertical side edge sideways, face directly INTO the wall, climb hand-over-hand UP,
+   * then mantle smoothly over the rounded top corner onto the card top!
+   */
+  const sideClimbUp = (target, preferredEdge, landRatioX, onDone) => {
+    if (destroyed || paused || mode === 'drag') return false;
+    let el = target ? (typeof target === 'string' ? document.querySelector(target) : target) : null;
+    if (!el) {
+      const candidates = getVisiblePerches().filter((c) => {
+        const cr = c.getBoundingClientRect();
+        return cr.height >= 42 && chooseSideClimbEdge(c) !== null;
+      });
+      if (!candidates.length) {
+        send('say', 'No side wall to climb!', 1.4);
+        return false;
+      }
+      el = candidates.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0];
+    }
+    el = resolveHideHost(el);
+    if (!el || !isRealContentElement(el)) return false;
+    const edge = chooseSideClimbEdge(el, preferredEdge);
+    if (!edge) {
+      send('say', 'Too tight on the sides!', 1.4);
+      return false;
+    }
+
+    const seq = ++hideSeq;
+    stopMotion();
+    if (hideState) clearHideClip();
+    if (camouflaged) reveal();
+
+    const r0 = el.getBoundingClientRect();
+    const grabKind = edge === 'left' ? 'sideUpRight' : 'sideUpLeft';
+    const faceWallDir = edge === 'left' ? 1 : -1;
+    const bodyPx0 = getBodyPx();
+    const wallX0 =
+      edge === 'left'
+        ? r0.left - FRAME_W / 2 - Math.round(bodyPx0 * 0.44)
+        : r0.right - FRAME_W / 2 + Math.round(bodyPx0 * 0.44);
+    const startWallY0 = clamp(
+      r0.bottom - FRAME_H + FOOT_OFFSET - 8,
+      r0.top - FRAME_H + FOOT_OFFSET + Math.round(bodyPx0 * 0.45),
+      window.innerHeight - FRAME_H + FOOT_OFFSET - 4,
+    );
+    const startX = curX;
+    const startY = curY;
+    const approachDist = Math.hypot(wallX0 - startX, startWallY0 - startY);
+    const JUMP_DUR = reducedMotion ? 0.05 : clamp(approachDist / 320, 0.30, 0.72);
+    const JUMP_ARC = clamp(18 + approachDist * 0.11, 18, 64);
+    const LATCH_DUR = reducedMotion ? 0.04 : 0.22;
+    const verticalSpan = Math.max(24, startWallY0 - (r0.top - FRAME_H + FOOT_OFFSET));
+    const CLIMB_DUR = reducedMotion ? 0.05 : clamp(verticalSpan / 92, 0.68, 1.45);
+    const MANTLE_DUR = reducedMotion ? 0.05 : 0.42;
+    const finalRatio =
+      typeof landRatioX === 'number'
+        ? clamp(landRatioX, 0.14, 0.86)
+        : edge === 'left'
+          ? 0.18
+          : 0.82;
+
+    mode = 'hang';
+    climbState = { el, ratioX: finalRatio, phase: 'hang', sideEdge: edge, dir: 'up' };
+    currentPerch = el;
+    perchRatioX = finalRatio;
+    send('face', wallX0 >= startX ? 1 : -1);
+    send('roamJump', { phase: 'rise', duration: 0.22, flip: false });
+    if (Math.random() < 0.55) send('say', 'Climbing the side!', 1.5);
+
+    const t0 = performance.now();
+    let stage = 'approach';
+    const step = (now) => {
+      if (destroyed || paused || seq !== hideSeq || (mode !== 'hang' && mode !== 'climb')) return;
+      const elapsed = Math.max(0, (now - t0) / 1000);
+      const lr = el.getBoundingClientRect();
+      const bodyPx = getBodyPx();
+      const liveWallX =
+        edge === 'left'
+          ? lr.left - FRAME_W / 2 - Math.round(bodyPx * 0.44)
+          : lr.right - FRAME_W / 2 + Math.round(bodyPx * 0.44);
+      const liveTopY = lr.top - FRAME_H + FOOT_OFFSET;
+      const liveStartY = clamp(
+        lr.bottom - FRAME_H + FOOT_OFFSET - 8,
+        liveTopY + Math.round(bodyPx * 0.45),
+        window.innerHeight - FRAME_H + FOOT_OFFSET - 4,
+      );
+      const liveMantleX = lr.left + lr.width * finalRatio - FRAME_W / 2;
+
+      if (elapsed < JUMP_DUR) {
+        const u = Math.min(1, elapsed / JUMP_DUR);
+        applyPos(
+          startX + (liveWallX - startX) * u,
+          startY + (liveStartY - startY) * u - Math.sin(u * Math.PI) * JUMP_ARC,
+          true,
+        );
+        animRaf = requestAnimationFrame(step);
+        return;
+      }
+
+      if (elapsed < JUMP_DUR + LATCH_DUR) {
+        if (stage !== 'latch') {
+          stage = 'latch';
+          mode = 'climb';
+          climbState = { el, ratioX: finalRatio, phase: 'hang', sideEdge: edge, dir: 'up' };
+          send('roamJump', { phase: 'idle', duration: 0.1, flip: false });
+          send('roamGrab', grabKind);
+        }
+        applyPos(liveWallX, liveStartY, true);
+        animRaf = requestAnimationFrame(step);
+        return;
+      }
+
+      if (elapsed < JUMP_DUR + LATCH_DUR + CLIMB_DUR) {
+        if (stage !== 'climbUp') {
+          stage = 'climbUp';
+          climbState = { el, ratioX: finalRatio, phase: 'climb', sideEdge: edge, dir: 'up' };
+          send('roamGrab', grabKind);
+        }
+        const ct = Math.min(1, (elapsed - JUMP_DUR - LATCH_DUR) / CLIMB_DUR);
+        const surge = ct + Math.sin(ct * Math.PI * 6) * 0.018 * (1 - ct);
+        const y = liveStartY + (liveTopY + Math.round(bodyPx * 0.24) - liveStartY) * clamp(surge, 0, 1);
+        const leanIn = Math.sin(ct * Math.PI * 6) * 1.8 * faceWallDir;
+        applyPos(liveWallX + leanIn, y, true);
+        animRaf = requestAnimationFrame(step);
+        return;
+      }
+
+      const mt = Math.min(1, (elapsed - JUMP_DUR - LATCH_DUR - CLIMB_DUR) / MANTLE_DUR);
+      if (stage !== 'mantle') {
+        stage = 'mantle';
+        send('roamGrab', 'none');
+        send('face', faceWallDir);
+        send('roamJump', { phase: 'rise', duration: 0.18, flip: false });
+      }
+      const easeX = 1 - Math.pow(1 - mt, 2);
+      const fromY = liveTopY + Math.round(bodyPx * 0.24);
+      const arc = Math.sin(mt * Math.PI) * 18;
+      applyPos(liveWallX + (liveMantleX - liveWallX) * easeX, fromY + (liveTopY - fromY) * mt - arc, true);
+      if (mt < 1) {
+        animRaf = requestAnimationFrame(step);
+        return;
+      }
+      climbState = null;
+      applyPos(liveMantleX, liveTopY, true);
+      send('roamJump', { phase: 'land', duration: 0.18, flip: false });
+      send('face', 0);
+      mode = 'idle';
+      syncEnvironmentLight(el, finalRatio);
+      if (Math.random() < 0.55) send('say', 'Made it up!', 1.4);
+      if (onDone) onDone();
+    };
+    animRaf = requestAnimationFrame(step);
+    return true;
+  };
+
+  /**
+   * Walk to the edge corner of a card, turn sideways facing INTO the vertical border,
+   * climb carefully DOWN hand-over-hand, then step onto the lower card or ground!
+   */
+  const sideClimbDown = (fromTarget, toTarget, preferredEdge, onDone) => {
+    if (destroyed || paused || mode === 'drag') return false;
+    const rawFrom = fromTarget
+      ? (typeof fromTarget === 'string' ? document.querySelector(fromTarget) : fromTarget)
+      : currentPerch || getVisiblePerches().sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0];
+    if (!rawFrom) return false;
+    const el = resolveHideHost(rawFrom);
+    if (!el || !isRealContentElement(el)) return false;
+
+    const toEl = toTarget
+      ? (typeof toTarget === 'string' ? document.querySelector(toTarget) : toTarget)
+      : null;
+    const autoEdge =
+      preferredEdge ||
+      (toEl
+        ? toEl.getBoundingClientRect().left + toEl.getBoundingClientRect().width * 0.5 <
+          el.getBoundingClientRect().left + el.getBoundingClientRect().width * 0.5
+          ? 'left'
+          : 'right'
+        : undefined);
+    const edge = chooseSideClimbEdge(el, autoEdge);
+    if (!edge) {
+      send('say', 'No side room to step down!', 1.4);
+      return false;
+    }
+
+    const seq = ++hideSeq;
+    const beginDescend = () => {
+      if (destroyed || paused || seq !== hideSeq || mode === 'drag') return;
+      stopMotion();
+      if (hideState) clearHideClip();
+      if (camouflaged) reveal();
+
+      const grabKind = edge === 'left' ? 'sideDownRight' : 'sideDownLeft';
+      const stepOffDir = edge === 'left' ? -1 : 1;
+      const r0 = el.getBoundingClientRect();
+      const bodyPx0 = getBodyPx();
+      const wallX0 =
+        edge === 'left'
+          ? r0.left - FRAME_W / 2 - Math.round(bodyPx0 * 0.44)
+          : r0.right - FRAME_W / 2 + Math.round(bodyPx0 * 0.44);
+      const topWallY0 = r0.top - FRAME_H + FOOT_OFFSET + Math.round(bodyPx0 * 0.24);
+      const floorY = window.innerHeight - FRAME_H + FOOT_OFFSET - 8;
+      const destRect = toEl ? toEl.getBoundingClientRect() : null;
+      const destTopY = destRect ? destRect.top - FRAME_H + FOOT_OFFSET : floorY;
+      const bottomWallY0 = clamp(
+        destRect ? Math.min(destTopY - 6, r0.bottom - FRAME_H + FOOT_OFFSET) : r0.bottom - FRAME_H + FOOT_OFFSET,
+        topWallY0 + 26,
+        floorY,
+      );
+      const startX = curX;
+      const startY = curY;
+      const PIVOT_DUR = reducedMotion ? 0.05 : 0.36;
+      const DOWN_DUR = reducedMotion ? 0.05 : clamp((bottomWallY0 - topWallY0) / 88, 0.56, 1.38);
+      const STEPOFF_DUR = reducedMotion ? 0.05 : 0.34;
+      const t0 = performance.now();
+      let stage = 'pivot';
+
+      mode = 'climb';
+      climbState = { el, ratioX: edge === 'left' ? 0.1 : 0.9, phase: 'climb', sideEdge: edge, dir: 'down' };
+      send('roamGrab', grabKind);
+      if (Math.random() < 0.55) send('say', 'Stepping down!', 1.5);
+
+      const step = (now) => {
+        if (destroyed || paused || seq !== hideSeq || mode !== 'climb') return;
+        const elapsed = Math.max(0, (now - t0) / 1000);
+        const lr = el.getBoundingClientRect();
+        const bodyPx = getBodyPx();
+        const liveWallX =
+          edge === 'left'
+            ? lr.left - FRAME_W / 2 - Math.round(bodyPx * 0.44)
+            : lr.right - FRAME_W / 2 + Math.round(bodyPx * 0.44);
+        const liveTopWallY = lr.top - FRAME_H + FOOT_OFFSET + Math.round(bodyPx * 0.24);
+        const liveFloorY = window.innerHeight - FRAME_H + FOOT_OFFSET - 8;
+        const liveDestR = toEl ? toEl.getBoundingClientRect() : null;
+        const liveLandY = liveDestR ? liveDestR.top - FRAME_H + FOOT_OFFSET : liveFloorY;
+        const liveBottomWallY = clamp(
+          liveDestR ? Math.min(liveLandY - 6, lr.bottom - FRAME_H + FOOT_OFFSET) : lr.bottom - FRAME_H + FOOT_OFFSET,
+          liveTopWallY + 26,
+          liveFloorY,
+        );
+
+        if (elapsed < PIVOT_DUR) {
+          const u = Math.min(1, elapsed / PIVOT_DUR);
+          const easeX = 1 - Math.pow(1 - u, 2.2);
+          applyPos(
+            startX + (liveWallX - startX) * easeX,
+            startY + (liveTopWallY - startY) * (u * u) - Math.sin(u * Math.PI) * 12,
+            true,
+          );
+          animRaf = requestAnimationFrame(step);
+          return;
+        }
+
+        if (elapsed < PIVOT_DUR + DOWN_DUR) {
+          if (stage !== 'climbDown') stage = 'climbDown';
+          const ct = Math.min(1, (elapsed - PIVOT_DUR) / DOWN_DUR);
+          const ease = ct + Math.sin(ct * Math.PI * 5) * 0.015 * (1 - ct);
+          const shimmy = Math.sin(ct * Math.PI * 5) * 1.6 * stepOffDir;
+          applyPos(liveWallX + shimmy, liveTopWallY + (liveBottomWallY - liveTopWallY) * clamp(ease, 0, 1), true);
+          animRaf = requestAnimationFrame(step);
+          return;
+        }
+
+        const st = Math.min(1, (elapsed - PIVOT_DUR - DOWN_DUR) / STEPOFF_DUR);
+        const liveLandX = liveDestR
+          ? clamp(
+              edge === 'left' ? liveDestR.right - FRAME_W / 2 - bodyPx * 0.4 : liveDestR.left - FRAME_W / 2 + bodyPx * 0.4,
+              liveDestR.left + 20 - FRAME_W / 2,
+              liveDestR.right - 20 - FRAME_W / 2,
+            )
+          : clamp(
+              liveWallX + stepOffDir * Math.round(bodyPx * 0.36),
+              -((FRAME_W - SIZE) / 2) + 6,
+              window.innerWidth - FRAME_W + ((FRAME_W - SIZE) / 2) - 6,
+            );
+        if (stage !== 'stepOff') {
+          stage = 'stepOff';
+          climbState = null;
+          send('roamGrab', 'none');
+          send('face', stepOffDir);
+          send('roamJump', { phase: 'fall', duration: 0.22, flip: false });
+        }
+        applyPos(
+          liveWallX + (liveLandX - liveWallX) * st,
+          liveBottomWallY + (liveLandY - liveBottomWallY) * (st * st) - Math.sin(st * Math.PI) * 12,
+          true,
+        );
+        if (st < 1) {
+          animRaf = requestAnimationFrame(step);
+          return;
+        }
+        applyPos(liveLandX, liveLandY, true);
+        send('roamJump', { phase: 'land', duration: 0.18, flip: false });
+        send('face', 0);
+        currentPerch = toEl || null;
+        if (toEl && liveDestR) {
+          perchRatioX = clamp((liveLandX + FRAME_W / 2 - liveDestR.left) / Math.max(1, liveDestR.width), 0.14, 0.86);
+          syncEnvironmentLight(toEl, perchRatioX);
+        }
+        mode = 'idle';
+        if (onDone) onDone();
+      };
+      animRaf = requestAnimationFrame(step);
+    };
+
+    const rNow = el.getBoundingClientRect();
+    const myFeetY = curY + FRAME_H - FOOT_OFFSET;
+    const myCx = curX + FRAME_W / 2;
+    const cornerRatio = edge === 'left' ? 0.10 : 0.90;
+    const cornerX = rNow.left + rNow.width * cornerRatio - FRAME_W / 2;
+    if (
+      !reducedMotion &&
+      Math.abs(myFeetY - rNow.top) < 28 &&
+      myCx >= rNow.left - 18 &&
+      myCx <= rNow.right + 18 &&
+      Math.abs(cornerX - curX) > 26
+    ) {
+      walkAlongSurface(el, cornerRatio, WALK_EDGE_SPEED, beginDescend);
+    } else {
+      beginDescend();
+    }
+    return true;
+  };
+
   /**
    * Physically grounded climb: if target is far away (> 200px), walks/hops card-by-card
    * closer FIRST (zero cross-screen teleporting!), then executes a distance-scaled arc grab,
@@ -1576,7 +1986,7 @@
         return;
       }
 
-      // Reached top ledge: turn BACK AROUND to show smiling face before declaring victory!
+    // Reached top ledge: turn BACK AROUND to show smiling face before declaring victory!
       if (stage !== 'turnBack') {
         stage = 'turnBack';
         climbState = null;
@@ -1818,10 +2228,28 @@
       return;
     }
 
-    // Tall upward climb onto a nearby higher card or text line -> TURN AROUND, GRAB, HANG, CLIMB!
-    if (dy < -95 && Math.abs(dest.x - curX) <= 210 && stepAction !== 'backflip') {
-      grabAndClimb(nextEl, isFinal ? null : el, targetRatioX);
-      return;
+    // Tall upward climb onto a nearby higher card or text line -> alternate real SIDEWAYS wall climb and front ledge climb!
+    if (dy < -75 && Math.abs(dest.x - curX) <= 260 && stepAction !== 'backflip') {
+      const hostNext = resolveHideHost(nextEl);
+      if (hostNext && chooseSideClimbEdge(hostNext) && Math.random() < 0.55) {
+        sideClimbUp(hostNext, undefined, targetRatioX, finishOrNext);
+        return;
+      }
+      if (dy < -95 && Math.abs(dest.x - curX) <= 210) {
+        grabAndClimb(nextEl, isFinal ? null : el, targetRatioX);
+        return;
+      }
+    }
+
+    // Stepping DOWN off the current card onto a lower ledge -> walk to edge, turn sideways, climb DOWN!
+    if (currentPerch && currentPerch !== nextEl && dy > 70 && stepAction !== 'backflip') {
+      const rCurDown = currentPerch.getBoundingClientRect();
+      const myFeetDown = curY + FRAME_H - FOOT_OFFSET;
+      const prefEdge = dest.cx < curX + FRAME_W / 2 ? 'left' : 'right';
+      if (Math.abs(rCurDown.top - myFeetDown) < 28 && chooseSideClimbEdge(currentPerch, prefEdge) && Math.random() < 0.5) {
+        sideClimbDown(currentPerch, nextEl, prefEdge, finishOrNext);
+        return;
+      }
     }
 
     // Different ledge: walk to the nearest edge facing nextEl, THEN short/medium hop (chained cleanly via onDone!)
@@ -2305,11 +2733,24 @@
     }
     if ((mode === 'hang' || mode === 'climb') && climbState && climbState.el instanceof Element) {
       const lr = climbState.el.getBoundingClientRect();
-      const gx = clamp(lr.left + lr.width * climbState.ratioX - FRAME_W / 2, -((FRAME_W - SIZE) / 2) + 4, window.innerWidth - FRAME_W + ((FRAME_W - SIZE) / 2) - 4);
-      const gy = climbState.phase === 'hang'
-        ? clamp(lr.top - getGripScreenY(1.24), -FRAME_H * 0.3, window.innerHeight - FRAME_H + FOOT_OFFSET - 4)
-        : lr.top - FRAME_H + FOOT_OFFSET;
-      applyPos(gx, gy, true);
+      if (climbState.sideEdge) {
+        const bp = getBodyPx();
+        const wx =
+          climbState.sideEdge === 'left'
+            ? lr.left - FRAME_W / 2 - Math.round(bp * 0.44)
+            : lr.right - FRAME_W / 2 + Math.round(bp * 0.44);
+        const wy =
+          climbState.dir === 'down'
+            ? lr.top - FRAME_H + FOOT_OFFSET + Math.round(bp * 0.34)
+            : lr.top - FRAME_H + FOOT_OFFSET + Math.round(bp * 0.55);
+        applyPos(wx, wy, true);
+      } else {
+        const gx = clamp(lr.left + lr.width * climbState.ratioX - FRAME_W / 2, -((FRAME_W - SIZE) / 2) + 4, window.innerWidth - FRAME_W + ((FRAME_W - SIZE) / 2) - 4);
+        const gy = climbState.phase === 'hang'
+          ? clamp(lr.top - getGripScreenY(1.24), -FRAME_H * 0.3, window.innerHeight - FRAME_H + FOOT_OFFSET - 4)
+          : lr.top - FRAME_H + FOOT_OFFSET;
+        applyPos(gx, gy, true);
+      }
       return;
     }
     if (!currentPerch || mode !== 'idle') return;
@@ -2547,6 +2988,8 @@
     peekCorner,
     hideTopBest,
     swingBottom,
+    sideClimbUp,
+    sideClimbDown,
     climbText: grabAndClimb,
     popOut: popOutFromHide,
     hopRandom: () => {
@@ -2620,11 +3063,24 @@
         applyCardCutoutClip(ax, ay, lr, 1, swingHostEl);
       } else if ((mode === 'hang' || mode === 'climb') && climbState && climbState.el instanceof Element) {
         const lr = climbState.el.getBoundingClientRect();
-        const gx = clamp(lr.left + lr.width * climbState.ratioX - FRAME_W / 2, -((FRAME_W - SIZE) / 2) + 4, window.innerWidth - FRAME_W + ((FRAME_W - SIZE) / 2) - 4);
-        const gy = climbState.phase === 'hang'
-          ? clamp(lr.top - getGripScreenY(1.24), -FRAME_H * 0.3, window.innerHeight - FRAME_H + FOOT_OFFSET - 4)
-          : lr.top - FRAME_H + FOOT_OFFSET;
-        applyPos(gx, gy, true);
+        if (climbState.sideEdge) {
+          const bp = getBodyPx();
+          const wx =
+            climbState.sideEdge === 'left'
+              ? lr.left - FRAME_W / 2 - Math.round(bp * 0.44)
+              : lr.right - FRAME_W / 2 + Math.round(bp * 0.44);
+          const wy =
+            climbState.dir === 'down'
+              ? lr.top - FRAME_H + FOOT_OFFSET + Math.round(bp * 0.34)
+              : lr.top - FRAME_H + FOOT_OFFSET + Math.round(bp * 0.55);
+          applyPos(wx, wy, true);
+        } else {
+          const gx = clamp(lr.left + lr.width * climbState.ratioX - FRAME_W / 2, -((FRAME_W - SIZE) / 2) + 4, window.innerWidth - FRAME_W + ((FRAME_W - SIZE) / 2) - 4);
+          const gy = climbState.phase === 'hang'
+            ? clamp(lr.top - getGripScreenY(1.24), -FRAME_H * 0.3, window.innerHeight - FRAME_H + FOOT_OFFSET - 4)
+            : lr.top - FRAME_H + FOOT_OFFSET;
+          applyPos(gx, gy, true);
+        }
       } else {
         applyPos(anchorCx - FRAME_W / 2, anchorFootY - (FRAME_H - FOOT_OFFSET));
       }
