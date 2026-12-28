@@ -3606,11 +3606,11 @@ export class MossyEngine {
             this.roamGrab === 'sideDownLeft' || this.roamGrab === 'sideDownRight' ? -1 : 1;
           const phase = this.simTime * 8.2 * dirSign + (idx === 0 ? 0 : Math.PI);
           const lift = Math.max(0, Math.sin(phase));
-          const pushZ = Math.max(0, -Math.cos(phase)) * 0.24;
+          const pushZ = Math.max(0, -Math.cos(phase)) * 0.16;
           f.pos.set(
-            this.pos.x + Math.cos(this.faceYaw) * spread * f.side + fw.x * (reach + 0.14 + pushZ),
+            this.pos.x + Math.cos(this.faceYaw) * spread * f.side + fw.x * (reach + 0.24 + pushZ),
             ankleY + 0.08 + lift * 0.30,
-            this.pos.z - Math.sin(this.faceYaw) * spread * f.side + fw.z * (reach + 0.14 + pushZ),
+            this.pos.z - Math.sin(this.faceYaw) * spread * f.side + fw.z * (reach + 0.24 + pushZ),
           );
           f.yaw = this.faceYaw;
           if (idx === 0) {

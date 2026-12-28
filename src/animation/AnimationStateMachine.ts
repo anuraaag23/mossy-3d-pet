@@ -761,8 +761,8 @@ export class AnimationStateMachine {
       target.leanZ = alt * (isDown ? 0.06 : 0.09);
       target.twistY = alt * 0.12;
       target.headNod = isDown ? 0.36 : -0.26;
-      target.handTargetL = [-0.40, baseHandY + liftL * handSpanY, 0.88];
-      target.handTargetR = [0.40, baseHandY + liftR * handSpanY, 0.88];
+      target.handTargetL = [-0.40, baseHandY + liftL * handSpanY, 0.72];
+      target.handTargetR = [0.40, baseHandY + liftR * handSpanY, 0.72];
       target.handCurlL = 0.88;
       target.handCurlR = 0.88;
       target.footLiftL = liftR * 0.32;

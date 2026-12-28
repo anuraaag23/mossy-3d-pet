@@ -644,7 +644,7 @@
         const swR = swingHostEl.getBoundingClientRect();
         bubbleAnchorOverride = {
           x: swR.left + swR.width * swingRatioX,
-          y: Math.min(window.innerHeight - 20, swR.bottom + Math.round(getBodyPx() * 1.18)),
+          y: Math.min(window.innerHeight - 16, swR.bottom + Math.round(getBodyPx() * 1.18) + 40),
         };
       } else {
         bubbleAnchorOverride = null;
@@ -1077,8 +1077,8 @@
     const corner = isCornerPeek(chosenSide);
     const wallX =
       engineSide === 'left'
-        ? r.left - FRAME_W / 2 - Math.round(bodyPx * 0.44)
-        : r.right - FRAME_W / 2 + Math.round(bodyPx * 0.44);
+        ? r.left - FRAME_W / 2 - Math.round(bodyPx * 0.39)
+        : r.right - FRAME_W / 2 + Math.round(bodyPx * 0.39);
     const targetY = corner
       ? r.top - FRAME_H + FOOT_OFFSET + Math.round(bodyPx * 0.54)
       : clamp(
@@ -1103,8 +1103,8 @@
       const bp = getBodyPx();
       const liveWallX =
         engineSide === 'left'
-          ? lr.left - FRAME_W / 2 - Math.round(bp * 0.44)
-          : lr.right - FRAME_W / 2 + Math.round(bp * 0.44);
+          ? lr.left - FRAME_W / 2 - Math.round(bp * 0.39)
+          : lr.right - FRAME_W / 2 + Math.round(bp * 0.39);
       const liveTargetY = corner
         ? lr.top - FRAME_H + FOOT_OFFSET + Math.round(bp * 0.54)
         : clamp(
@@ -1431,7 +1431,7 @@
       if (destroyed || paused || seq !== hideSeq || mode === 'drag') return;
       const r = el.getBoundingClientRect();
       const gripPad = Math.max(24, Math.min(r.width * 0.32, Math.round(getBodyPx() * 0.56)));
-      const gripLocalY = getGripScreenY(1.30);
+      const gripLocalY = getGripScreenY(1.27);
       const gripX = clamp(r.left + r.width * ratioX, r.left + gripPad, Math.max(r.left + gripPad, r.right - gripPad));
       const anchorX = gripX - FRAME_W / 2;
       const anchorY = r.bottom - gripLocalY;
@@ -1473,7 +1473,7 @@
           const swR = el.getBoundingClientRect();
           if (swR.height < 96) {
             // Avoid covering short card labels above the grip bar — float bubble below Mossy's swinging feet!
-            showPeekBubble('Wheee! Swinging!', swR.left + swR.width * ratioX, Math.min(window.innerHeight - 20, swR.bottom + Math.round(getBodyPx() * 1.18)), 2200, 0);
+            showPeekBubble('Wheee! Swinging!', swR.left + swR.width * ratioX, Math.min(window.innerHeight - 16, swR.bottom + Math.round(getBodyPx() * 1.18) + 40), 2200, 0);
           } else {
             send('say', 'Wheee! Swinging!', 2.2);
           }
@@ -1499,7 +1499,7 @@
         const livePad = Math.max(24, Math.min(liveR.width * 0.32, Math.round(getBodyPx() * 0.56)));
         const liveGripX = clamp(liveR.left + liveR.width * ratioX, liveR.left + livePad, Math.max(liveR.left + livePad, liveR.right - livePad));
         const liveAnchorX = liveGripX - FRAME_W / 2;
-        const liveAnchorY = liveR.bottom - getGripScreenY(1.30);
+        const liveAnchorY = liveR.bottom - getGripScreenY(1.27);
         applyPos(liveAnchorX, liveAnchorY, true);
         applyCardCutoutClip(liveAnchorX, liveAnchorY, liveR, 1, el);
         send('roamSwing', angle);
@@ -1586,8 +1586,8 @@
     const bodyPx0 = getBodyPx();
     const wallX0 =
       edge === 'left'
-        ? r0.left - FRAME_W / 2 - Math.round(bodyPx0 * 0.44)
-        : r0.right - FRAME_W / 2 + Math.round(bodyPx0 * 0.44);
+        ? r0.left - FRAME_W / 2 - Math.round(bodyPx0 * 0.39)
+        : r0.right - FRAME_W / 2 + Math.round(bodyPx0 * 0.39);
     const startWallY0 = clamp(
       r0.bottom - FRAME_H + FOOT_OFFSET - 8,
       r0.top - FRAME_H + FOOT_OFFSET + Math.round(bodyPx0 * 0.45),
@@ -1626,8 +1626,8 @@
       const bodyPx = getBodyPx();
       const liveWallX =
         edge === 'left'
-          ? lr.left - FRAME_W / 2 - Math.round(bodyPx * 0.44)
-          : lr.right - FRAME_W / 2 + Math.round(bodyPx * 0.44);
+          ? lr.left - FRAME_W / 2 - Math.round(bodyPx * 0.39)
+          : lr.right - FRAME_W / 2 + Math.round(bodyPx * 0.39);
       const liveTopY = lr.top - FRAME_H + FOOT_OFFSET;
       const liveStartY = clamp(
         lr.bottom - FRAME_H + FOOT_OFFSET - 8,
@@ -1737,7 +1737,7 @@
     // Check downward vertical clearance along chosen edge; switch to opposite open edge if blocked beneath!
     const hasEdgeDownClear = (side) => {
       const rr = el.getBoundingClientRect();
-      const tx = clamp(side === 'left' ? rr.left - Math.round(getBodyPx() * 0.44) : rr.right + Math.round(getBodyPx() * 0.44), 1, window.innerWidth - 1);
+      const tx = clamp(side === 'left' ? rr.left - Math.round(getBodyPx() * 0.39) : rr.right + Math.round(getBodyPx() * 0.39), 1, window.innerWidth - 1);
       const ty = clamp(rr.bottom + 14, 1, window.innerHeight - 1);
       const blockers = document.elementsFromPoint(tx, ty);
       return !blockers.some((b) => b !== iframe && b !== peekBubble && b !== el && b !== toEl && b.matches?.('.card, .photo-card, img, .carousel, .slide, .page-switcher, .controls, header, h1'));
@@ -2528,7 +2528,7 @@
     // If dropped beside a card's LEFT/RIGHT edge -> peek; if dropped right underneath a real card's bottom edge -> hang & swing!
     const dropCx = curX + FRAME_W / 2;
     const dropCy = curY + FRAME_H - FOOT_OFFSET - SIZE * 0.28;
-    const dropTopY = curY + getGripScreenY(1.30);
+    const dropTopY = curY + getGripScreenY(1.27);
     const edgeSnap = findNearbyCardSide(dropCx, dropCy);
     const bottomSnap = !edgeSnap ? findNearbyCardBottom(dropCx, dropTopY) : null;
     setIframeInteractive(false);
@@ -2686,7 +2686,7 @@
         const swR = swingHostEl.getBoundingClientRect();
         bubbleAnchorOverride = {
           x: swR.left + swR.width * swingRatioX,
-          y: Math.min(window.innerHeight - 20, swR.bottom + Math.round(getBodyPx() * 1.18)),
+          y: Math.min(window.innerHeight - 16, swR.bottom + Math.round(getBodyPx() * 1.18) + 40),
         };
       } else {
         bubbleAnchorOverride = null;
@@ -2850,7 +2850,7 @@
       const pad = Math.max(24, Math.min(lr.width * 0.32, Math.round(getBodyPx() * 0.56)));
       const gx = clamp(lr.left + lr.width * swingRatioX, lr.left + pad, Math.max(lr.left + pad, lr.right - pad));
       const ax = gx - FRAME_W / 2;
-      const ay = lr.bottom - getGripScreenY(1.30);
+      const ay = lr.bottom - getGripScreenY(1.27);
       applyPos(ax, ay, true);
       applyCardCutoutClip(ax, ay, lr, 1, swingHostEl);
       return;
@@ -3198,7 +3198,7 @@
           const pad = Math.max(24, Math.min(lr.width * 0.32, Math.round(getBodyPx() * 0.56)));
           const gx = clamp(lr.left + lr.width * swingRatioX, lr.left + pad, Math.max(lr.left + pad, lr.right - pad));
           const ax = gx - FRAME_W / 2;
-          const ay = lr.bottom - getGripScreenY(1.30);
+          const ay = lr.bottom - getGripScreenY(1.27);
           applyPos(ax, ay, true);
           applyCardCutoutClip(ax, ay, lr, 1, swingHostEl);
         }
